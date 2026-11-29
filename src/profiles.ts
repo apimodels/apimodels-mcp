@@ -429,6 +429,70 @@ function subtitleToRawText(body: string, hint: string): string {
     .replace(/\s+/g, ' ')
 }
 
+/**
+ * Guess the language a video's title / description is written in (ISO 639-1, YouTube's `iw` written as `he`), or null.
+ * Script first (CJK, Cyrillic, Arabic, Indic…), then common words for Latin-script languages.
+ */
+export function guessLanguage(text: string): string | null {
+  const t = text.slice(0, 2000)
+  const count = (re: RegExp) => (t.match(re) || []).length
+  const scripts: Array<[string, RegExp]> = [
+    ['ko', /[\uAC00-\uD7AF]/g], ['ja', /[\u3040-\u30FF]/g], ['zh', /[\u4E00-\u9FFF]/g], ['ru', /[\u0400-\u04FF]/g],
+    ['ar', /[\u0600-\u06FF]/g], ['he', /[\u0590-\u05FF]/g], ['hi', /[\u0900-\u097F]/g], ['bn', /[\u0980-\u09FF]/g],
+    ['pa', /[\u0A00-\u0A7F]/g], ['ta', /[\u0B80-\u0BFF]/g], ['te', /[\u0C00-\u0C7F]/g], ['ml', /[\u0D00-\u0D7F]/g], ['th', /[\u0E00-\u0E7F]/g],
+  ]
+  // Kana means Japanese even when kanji (Han) outnumber it.
+  if (count(/[\u3040-\u30FF]/g) >= 2) return 'ja'
+  const [lang, n] = scripts.map(([l, re]) => [l, count(re)] as [string, number]).sort((a, b) => b[1] - a[1])[0]
+  if (n >= 2) return lang
+  const words = (t.toLowerCase().match(/[a-zà-ÿąćęłńóśźżğışçãõâêôáéíóúñü]+/g) || [])
+  if (words.length < 2) return null
+  const STOP: Record<string, string[]> = {
+    en: ['the', 'and', 'of', 'to', 'in', 'is', 'for', 'with', 'on', 'from', 'this', 'that', 'you', 'how', 'what', 'my', 'your'],
+    es: ['el', 'la', 'los', 'las', 'de', 'que', 'y', 'en', 'un', 'una', 'por', 'para', 'con', 'como', 'del', 'es'],
+    fr: ['le', 'la', 'les', 'des', 'de', 'du', 'et', 'un', 'une', 'pour', 'avec', 'est', 'dans', 'sur', 'qui', 'pas'],
+    de: ['der', 'die', 'das', 'und', 'ist', 'nicht', 'mit', 'für', 'ein', 'eine', 'auf', 'den', 'zu', 'wie', 'ich'],
+    pt: ['o', 'a', 'os', 'as', 'de', 'que', 'e', 'em', 'um', 'uma', 'para', 'com', 'não', 'do', 'da', 'como'],
+    it: ['il', 'lo', 'la', 'gli', 'le', 'di', 'che', 'e', 'un', 'una', 'per', 'con', 'non', 'del', 'della', 'come'],
+    nl: ['de', 'het', 'een', 'en', 'van', 'is', 'niet', 'met', 'voor', 'op', 'dat', 'ik', 'je'],
+    id: ['yang', 'dan', 'di', 'ini', 'itu', 'dengan', 'untuk', 'dari', 'tidak', 'ke', 'ada', 'cara'],
+    tr: ['ve', 'bir', 'bu', 'için', 'ile', 'da', 'de', 'ne', 'çok', 'nasıl', 'olan'],
+    pl: ['i', 'w', 'na', 'nie', 'się', 'z', 'jest', 'do', 'to', 'że', 'jak'],
+  }
+  let best: string | null = null, bestN = 0
+  for (const [l, list] of Object.entries(STOP)) {
+    const set = new Set(list)
+    const hits = words.filter((w) => set.has(w)).length
+    if (hits > bestN) { best = l; bestN = hits }
+  }
+  return bestN >= 2 ? best : null
+}
+
+const isAutoTrack = (t: any) => /auto-generated|auto generated|自动生成|自動生成/i.test(String(t?.language_name ?? '')) || /(^|\s)kind=asr/.test(String(t?.kind ?? ''))
+const baseLang = (s: string) => { const b = s.toLowerCase().split(/[-_]/)[0]; return b === 'iw' ? 'he' : b }
+const trackLang = (t: any) => baseLang(String(t?.language_tag ?? t?.language_code ?? t?.lang ?? t?.language ?? ''))
+
+/**
+ * Which subtitle track to read (2026-11-29). The API lists tracks alphabetically by language name, and YouTube adds an
+ * auto-translated "(auto-generated)" track for many languages — taking the first one returned Arabic for an English
+ * NASA video. Order: the asked-for language; otherwise the language the title and description are written in; within a
+ * language an uploaded track before an automatic one. With no clue: an uploaded track (English first), then the
+ * automatic English track, then the first.
+ */
+export function pickSubtitleTrack(tracks: any[], opts: { language?: string; title?: string; description?: string } = {}): any {
+  if (!tracks.length) return undefined
+  const inLang = (l: string) => tracks.filter((t) => trackLang(t) === baseLang(l))
+  const uploadedFirst = (ts: any[]) => ts.find((t) => !isAutoTrack(t)) ?? ts[0]
+  if (opts.language) { const m = inLang(opts.language); if (m.length) return uploadedFirst(m) }
+  // The video's own language (guessed from its title and description) first: an uploaded track in another language
+  // is usually a translation, so an English video with an uploaded Arabic track and an automatic English one reads English.
+  const guess = guessLanguage(`${opts.title ?? ''}\n${opts.description ?? ''}`)
+  if (guess) { const m = inLang(guess); if (m.length) return uploadedFirst(m) }
+  const uploaded = tracks.filter((t) => !isAutoTrack(t))
+  if (uploaded.length) return uploaded.find((t) => trackLang(t) === 'en') ?? uploaded[0]
+  return inLang('en')[0] ?? tracks[0]
+}
+
 /** The text of a video's published subtitles (YouTube / Bilibili), or null when it has none. $0.004. */
 async function publishedSubtitles(h: ProfileHelpers, url: string, language?: string): Promise<{ text: string; language: string } | null> {
   const res = await h.apiFetch('/media/subtitles', { method: 'POST', body: JSON.stringify({ url }) })
@@ -436,7 +500,7 @@ async function publishedSubtitles(h: ProfileHelpers, url: string, language?: str
   const tracks: any[] = Array.isArray(d?.subtitles) ? d.subtitles : []
   if (!tracks.length) return null
   const tag = (t: any) => String(t?.language_tag ?? t?.language_code ?? t?.lang ?? t?.language ?? '')
-  const pick = (language && tracks.find((t) => tag(t).toLowerCase().startsWith(language.toLowerCase()))) || tracks[0]
+  const pick = pickSubtitleTrack(tracks, { language, title: d?.title, description: d?.text })
   const files: any[] = Array.isArray(pick?.urls) ? pick.urls : Array.isArray(pick?.formats) ? pick.formats : [pick]
   const fmtOf = (f: any) => String(f?.format ?? f?.ext ?? '').toLowerCase()
   const usable = files.filter((f) => typeof (f?.url ?? f?.download_url) === 'string')
@@ -485,7 +549,7 @@ function buildSocial(server: McpServer, h: ProfileHelpers) {
     'Returns the published subtitles of a YouTube or Bilibili video as plain text, with the list of subtitle languages available. Uses the subtitles the video already has; videos without subtitles return none. Cost: $0.004 per video, charged to the signed-in apimodels.app balance; failed lookups are not charged.',
     {
       url: z.string().url().describe('URL of the YouTube or Bilibili video.'),
-      language: z.string().optional().describe('Preferred subtitle language code, for example en or zh. Defaults to the first track.'),
+      language: z.string().optional().describe('Preferred subtitle language code, for example en or zh. Defaults to the video\'s own language: an uploaded track first, otherwise the automatic track in the language of the title.'),
     },
     { title: 'Get video subtitles', ...BILLABLE },
     async ({ url, language }) => {
@@ -496,7 +560,7 @@ function buildSocial(server: McpServer, h: ProfileHelpers) {
         if (!tracks.length) return text(`${d?.title ? `Video: ${d.title}\n` : ''}No subtitles are published for this video.`)
         const langOf = (t: any) => String(t?.language_tag ?? t?.language_code ?? t?.lang ?? t?.language ?? '')
         const langName = (t: any) => String(t?.language_name ?? '') || langOf(t)
-        const pick = (language && tracks.find((t) => langOf(t).toLowerCase().startsWith(language.toLowerCase()))) || tracks[0]
+        const pick = pickSubtitleTrack(tracks, { language, title: d?.title, description: d?.text })
         const files: any[] = Array.isArray(pick?.urls) ? pick.urls : Array.isArray(pick?.formats) ? pick.formats : [pick]
         const fmtOf = (f: any) => String(f?.format ?? f?.ext ?? '').toLowerCase()
         const usable = files.filter((f) => typeof (f?.url ?? f?.download_url) === 'string')

@@ -30,7 +30,7 @@
     "prepare": "tsc",
     "start": "node dist/index.js",
     "dev": "tsc --watch",
-    "test": "node scripts/selftest.mjs && node scripts/install-test.mjs && node scripts/upload-page-test.mjs",
+    "test": "node scripts/selftest.mjs && node scripts/install-test.mjs && node scripts/upload-page-test.mjs && node scripts/subtitle-pick-test.mjs",
     "test:install": "node scripts/install-test.mjs",
     "test:mutations": "node scripts/install-mutations.mjs"
   },
