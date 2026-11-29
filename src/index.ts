@@ -1231,7 +1231,7 @@ export function buildServer(): McpServer {
           const name = basename(filename).replace(/[^\w.\-]/g, '_').slice(0, 120) || 'upload.bin'
           const base = (process.env.MCP_PUBLIC_URL || '').replace(/\/$/, '')
           const url = `${base}/upload/${makeUploadToken(requireKey())}?name=${encodeURIComponent(name)}`
-          return text(`Upload link (valid ${UPLOAD_TTL_MS / 60_000} minutes):\n${url}\n\nRun:\ncurl -sS -T "<path to ${name}>" "${url}"\n\nIt prints {"url": "https://…"} — pass that URL to the generation tool.`)
+          return text(`Upload link (valid ${UPLOAD_TTL_MS / 60_000} minutes):\n${url}\n\nRun:\ncurl -sS -T "<path to ${name}>" "${url}"\n\nIt prints {"url": "https://…"} — pass that URL to the generation tool.\n\nNo shell (claude.ai, a phone app): the user can open the same link in a browser, pick the file on the page, and copy the URL it shows back into the chat.`)
         } catch (e) { return fail(e) }
       },
     )

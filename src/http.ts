@@ -12,6 +12,7 @@
  *   POST /mcp/<transcribe|social|design>        single-purpose connectors (profiles.ts), same auth
  *   GET  /.well-known/oauth-protected-resource[/mcp]   RFC 9728 metadata pointing at the authorization server
  *   PUT|POST /upload/<token>?name=…             takes a local file the agent uploads with curl (see upload-token.ts)
+ *   GET  /upload/<token>                        the same link opened in a browser: a drag-and-drop page (upload-page.ts)
  *   GET  /healthz
  * No bearer token → 401 with WWW-Authenticate: Bearer resource_metadata=…, which is how MCP clients
  * discover where to sign in. Tokens are checked against GET /v1/balance (cached briefly).
@@ -26,7 +27,8 @@ import { createHash } from 'node:crypto'
 import type { AsyncLocalStorage } from 'node:async_hooks'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { openUploadToken } from './upload-token.js'
+import { openUploadToken, openUploadTokenInfo } from './upload-token.js'
+import { uploadPageHtml, uploadExpiredHtml, UPLOAD_PAGE_HEADERS } from './upload-page.js'
 import { isProfile, PROFILE_INFO, type Profile } from './profiles.js'
 
 export interface ServeDeps {
@@ -121,7 +123,14 @@ export async function serve(deps: ServeDeps, port: number): Promise<void> {
       }
 
       if (path.startsWith('/upload/')) {
-        if (req.method !== 'PUT' && req.method !== 'POST') { sendJson(res, 405, { error: 'use PUT (curl -T) or POST' }, { Allow: 'PUT, POST' }); return }
+        // Opened in a browser (Claude.ai, Desktop and phone users have no terminal): serve the upload page.
+        if (req.method === 'GET' || req.method === 'HEAD') {
+          const info = openUploadTokenInfo(path.slice('/upload/'.length))
+          res.writeHead(info ? 200 : 403, UPLOAD_PAGE_HEADERS)
+          res.end(req.method === 'HEAD' ? undefined : info ? uploadPageHtml((info.expiresAt - Date.now()) / 60_000) : uploadExpiredHtml())
+          return
+        }
+        if (req.method !== 'PUT' && req.method !== 'POST') { sendJson(res, 405, { error: 'use PUT (curl -T) or POST, or open the link in a browser' }, { Allow: 'GET, PUT, POST' }); return }
         const key = openUploadToken(path.slice('/upload/'.length))
         if (!key) { sendJson(res, 403, { error: 'This upload link is invalid or has expired. Ask for a new one with get_upload_url.' }); return }
         const buf = await readBody(req, MAX_UPLOAD_BYTES)

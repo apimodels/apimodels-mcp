@@ -240,7 +240,7 @@ function buildTranscribe(server: McpServer, h: ProfileHelpers) {
 
   server.tool(
     'get_upload_link',
-    'Creates a one-time HTTPS upload link for an audio or video file that is on the user\'s computer rather than at a public URL. The link is valid for 15 minutes and accepts one file sent with HTTP PUT (for example curl -T); the response to the upload contains a public URL for the file. Audio files up to 10 MB and video files up to 50 MB. The link can only receive a file; it cannot spend credits. Free.',
+    'Creates a one-time HTTPS upload link for an audio or video file that is on the user\'s computer rather than at a public URL. The link is valid for 15 minutes and accepts one file, either from a web page (opening the link in a browser shows a page where the user picks or drops the file and then sees its public URL) or sent with HTTP PUT (for example curl -T, which responds with the public URL). Audio files up to 10 MB and video files up to 50 MB. The link can only receive a file; it cannot spend credits. Free.',
     {
       filename: z.string().describe('File name with extension, for example interview.m4a or meeting.mp4; used to set the file type.'),
     },
@@ -248,7 +248,7 @@ function buildTranscribe(server: McpServer, h: ProfileHelpers) {
     async ({ filename }) => {
       try {
         const { url, ttlMinutes } = h.uploadLink(filename)
-        return text(`Upload link (valid ${ttlMinutes} minutes, one file):\n${url}\n\nExample: curl -sS -T "<path to the file>" "${url}"\nThe upload responds with {"url": "https://…"}: the public URL of the file.`)
+        return text(`Upload link (valid ${ttlMinutes} minutes, one file):\n${url}\n\nIn a browser: opening the link shows an upload page; after the upload it shows the file's public URL.\nFrom a terminal: curl -sS -T "<path to the file>" "${url}" responds with {"url": "https://…"}: the public URL of the file.`)
       } catch (e) { return fail(e, h.profile) }
     },
   )

@@ -28,6 +28,11 @@ export function makeUploadToken(apiKey: string, ttlMs = UPLOAD_TTL_MS): string {
 
 /** The sealed key, or null when the token is forged, damaged or expired. */
 export function openUploadToken(token: string): string | null {
+  return openUploadTokenInfo(token)?.key ?? null
+}
+
+/** The sealed key and its expiry (ms epoch), or null when the token is forged, damaged or expired. */
+export function openUploadTokenInfo(token: string): { key: string; expiresAt: number } | null {
   try {
     const raw = Buffer.from(token, 'base64url')
     if (raw.length < 29) return null
@@ -35,7 +40,7 @@ export function openUploadToken(token: string): string | null {
     d.setAuthTag(raw.subarray(12, 28))
     const j = JSON.parse(Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8')) as { k?: unknown; e?: unknown }
     if (typeof j.k !== 'string' || typeof j.e !== 'number' || j.e < Date.now()) return null
-    return j.k
+    return { key: j.k, expiresAt: j.e }
   } catch {
     return null
   }
