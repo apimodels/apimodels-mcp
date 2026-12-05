@@ -56,6 +56,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (path.startsWith('/voices/catalog')) return jsonRes({ code: 200, data: { voices: [{ id: 'v1', name: 'Warm' }], total: 1 } })
   if (path === '/embeddings') return jsonRes({ object: 'list', model: body.model, data: [{ embedding: [0.1, 0.2, 0.3] }], usage: { prompt_tokens: 3 } })
   if (path.startsWith('/media/')) return jsonRes({ code: 200, data: { endpoint: path, title: 't' } })
+  if (path === '/chat/completions') return jsonRes({ choices: [{ message: { content: 'reply-text' } }] })
   if (path === '/systemone') return jsonRes({ model: 'jev-1.13.0', answers: { q: { type: 'noul', noul: 0.3 } } })
   if (path === '/audio/lyrics') return jsonRes({ code: 200, data: { lyric: '[Verse]\nla la', title: 'Road', tags: 'pop' } })
   if (path === '/assets/groups' && method === 'GET') return jsonRes({ code: 'success', data: assetGroups })
@@ -297,6 +298,51 @@ r = await call('get_asset', { id: 'asset-1' }, '/assets/get')
 ok('get_asset', r.req?.body.id === 'asset-1')
 r = await call('delete_asset', { id: 'asset-1' }, '/assets/delete')
 ok('delete_asset', r.req?.body.id === 'asset-1' && /Deleted asset asset-1/.test(r.text), r.text)
+
+console.log('\n— 0.12.0: model coverage —')
+// first frame for the models added on 2026-12-05 (checked against the backend's video-generations.ts)
+for (const m of ['kling-3.0-turbo', 'kling-3-0-turbo', 'kling-v3-turbo', 'magi-2', 'gemini-omni-1.1-flash', 'wan-3.0-spicy', 'happywan', 'happywan-preview']) {
+  const fb = await ff(m)
+  ok(`${m}: first frame as first_frame_url`, fb.first_frame_url === 'https://cdn.test/a.png' && fb.images === undefined && fb.image === undefined, JSON.stringify(fb))
+}
+{
+  const fb = await ff('wan-2.2-animate', { video_url: 'https://cdn.test/d.mp4' })
+  ok('wan-2.2-animate (catalog id): first frame as scalar image', fb.image === 'https://cdn.test/a.png' && fb.images === undefined && fb.video_url === 'https://cdn.test/d.mp4', JSON.stringify(fb))
+}
+r = await call('generate_video', { model: 'happywan', prompt: 'swap', reference_video_urls: [localMp4], reference_image_urls: [localPng], aspect_ratio: 'adaptive', duration: -1, extra: { reference_task_type: 'edit' } }, '/video/generations')
+ok('happywan edit: reference video + image uploaded, reference_task_type via extra', r.req?.body.reference_task_type === 'edit' && JSON.stringify(r.req?.body.reference_video_urls) === '["https://r2.test/uploads/clip.mp4"]' && JSON.stringify(r.req?.body.reference_image_urls) === '["https://r2.test/uploads/face.png"]' && r.req?.body.duration === -1, JSON.stringify(r.req?.body))
+
+// chat: one image / PDF for the vision tools
+r = await call('chat', { model: 'unlimited-ocr-2', image_url: localPng }, '/chat/completions')
+let parts = r.req?.body.messages?.[0]?.content
+ok('ocr: local image uploaded and sent as the only image_url part, no prompt needed', Array.isArray(parts) && parts.length === 1 && parts[0].type === 'image_url' && parts[0].image_url.url === 'https://r2.test/uploads/face.png' && r.text === 'reply-text', JSON.stringify(r.req?.body))
+const localPdf = join(dir, 'report.pdf'); writeFileSync(localPdf, Buffer.from('%PDF-1.4'))
+r = await call('chat', { model: 'unlimited-ocr-2', image_url: localPdf, pages: '1-3' }, '/chat/completions')
+parts = r.req?.body.messages?.[0]?.content
+ok('ocr: local PDF sent inline as a file part with pages', parts?.[0]?.type === 'file' && parts[0].file.file_data === 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4').toString('base64') && r.req?.body.pages === '1-3' && !r.calls.some((c) => c.url.endsWith('/files')), JSON.stringify(r.req?.body).slice(0, 300))
+r = await call('chat', { model: 'unlimited-ocr-2', image_url: 'https://cdn.test/doc.pdf' }, '/chat/completions')
+ok('ocr: PDF link sent as file_url', r.req?.body.messages?.[0]?.content?.[0]?.file?.file_url === 'https://cdn.test/doc.pdf', JSON.stringify(r.req?.body))
+r = await call('chat', { model: 'gpt-6.1-sol', prompt: 'what is this?', image_url: 'https://cdn.test/a.png' }, '/chat/completions')
+parts = r.req?.body.messages?.[0]?.content
+ok('chat with an image: text part then image_url part', parts?.[0]?.type === 'text' && parts[0].text === 'what is this?' && parts?.[1]?.image_url?.url === 'https://cdn.test/a.png', JSON.stringify(r.req?.body))
+r = await call('chat', { model: 'minimax-m4', prompt: 'hi' }, '/chat/completions')
+ok('plain chat unchanged: content is the prompt string', r.req?.body.messages?.[0]?.content === 'hi' && r.req?.body.pages === undefined, JSON.stringify(r.req?.body))
+r = await call('chat', { model: 'gpt-6.1-sol' })
+ok('chat with neither prompt nor image is refused before any API call', r.isError && r.calls.length === 0, r.text)
+
+// Seed Audio 1.5
+r = await call('generate_audio', { model: 'seed-audio-1.5-video-dubbing', video_url: localMp4, target_lang: 'es-ES' }, '/audio/generations')
+ok('seed dubbing: target_lang sent as target_language, video uploaded', r.req?.body.target_language === 'es-ES' && r.req?.body.target_lang === undefined && r.req?.body.video_url === 'https://r2.test/uploads/clip.mp4', JSON.stringify(r.req?.body))
+r = await call('generate_audio', { model: 'seed-audio-1.5', prompt: 'two friends chat in a cafe', reference_audio_urls: [localMp3, 'https://cdn.test/v2.wav'] }, '/audio/generations')
+ok('seed-audio-1.5: voice samples uploaded into reference_audio_urls', JSON.stringify(r.req?.body.reference_audio_urls) === '["https://r2.test/uploads/voice.mp3","https://cdn.test/v2.wav"]' && r.req?.body.prompt === 'two friends chat in a cafe', JSON.stringify(r.req?.body))
+r = await call('generate_audio', { model: 'seed-audio-1.5', prompt: 'p', image_url: 'https://cdn.test/a.png' }, '/audio/generations')
+ok('seed-audio-1.5: image_url sent as image_urls[]', JSON.stringify(r.req?.body.image_urls) === '["https://cdn.test/a.png"]', JSON.stringify(r.req?.body))
+r = await call('generate_audio', { model: 'seed-audio-1.5-audio-separation', audio_url: 'https://cdn.test/song.mp3' }, '/audio/generations')
+ok('seed separation: audio_url', r.req?.body.audio_url === 'https://cdn.test/song.mp3', JSON.stringify(r.req?.body))
+r = await call('text_to_speech', { text: '你好', model: 'seed-tts-3.0', voice_id: 'zh_female_x', speed: 1.1 }, '/audio/generations')
+ok('seed-tts-3.0: text + voice_id + speed', r.req?.body.text === '你好' && r.req?.body.voice_id === 'zh_female_x' && r.req?.body.speed === 1.1, JSON.stringify(r.req?.body))
+r = await call('text_to_speech', { text: 'hi', model: 'sparkvoice-1.0' }, '/audio/generations')
+ok('sparkvoice-1.0: text, no MiniMax default voice forced on it', r.req?.body.text === 'hi' && r.req?.body.voice_id === undefined, JSON.stringify(r.req?.body))
 
 console.log(bad ? `\n${bad} FAILED` : '\nall passed')
 process.exit(bad ? 1 : 0)

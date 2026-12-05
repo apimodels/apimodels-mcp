@@ -58,7 +58,7 @@ const POLL_INTERVAL_MS = 3_000
 // them to paste the key into the chat.
 const NO_KEY_MSG = `No apimodels API key found. Run \`npx -y apimodels-mcp login\` (you can run it for the user): it opens apimodels.app in their browser, they click Authorize, and the key is saved on this machine — nothing to copy or paste, no restart needed. Do not ask the user to paste a key into the chat. Keys: ${KEYS_URL}`
 
-const VERSION = '0.11.0'
+const VERSION = '0.12.0'
 /** Sent on every request to the apimodels API so MCP traffic can be told apart in our logs (no user data). */
 const USER_AGENT = `apimodels-mcp/${VERSION}`
 
@@ -197,6 +197,29 @@ async function resolveMediaInput(input: string): Promise<string> {
   return uploadBytes(buf, basename(path), guessMime(path))
 }
 
+/** Local PDFs ride inline (the upload endpoint takes only image / video / audio); 20 MB keeps the JSON body sane. */
+const PDF_INLINE_MAX = 20 * 1024 * 1024
+
+/**
+ * One chat content part for an image or a PDF (0.12). The OCR / SVG route (selfhost-vision.ts) takes one picture as an
+ * image_url part, or a PDF as a file part with file_data (data: URI) or file_url (public link).
+ */
+async function chatFilePart(input: string): Promise<Record<string, unknown>> {
+  const raw = input.trim()
+  const isPdf = /^data:application\/pdf[;,]/i.test(raw) || /\.pdf$/i.test(raw.split(/[?#]/)[0])
+  if (isPdf) {
+    if (raw.startsWith('data:')) return { type: 'file', file: { filename: 'document.pdf', file_data: raw } }
+    if (/^https?:\/\//i.test(raw)) return { type: 'file', file: { file_url: raw } }
+    if (runtime.remote) throw new Error(REMOTE_FILE_MSG)
+    const path = raw.startsWith('~') ? join(homedir(), raw.slice(1)) : raw
+    let buf: Buffer
+    try { buf = await readFile(path) } catch { throw new Error(`No readable PDF at "${raw}".`) }
+    if (buf.length > PDF_INLINE_MAX) throw new Error(`${basename(path)} is ${(buf.length / 1048576).toFixed(1)} MB; PDFs over 20 MB must be passed as a public https:// link.`)
+    return { type: 'file', file: { filename: basename(path), file_data: `data:application/pdf;base64,${buf.toString('base64')}` } }
+  }
+  return { type: 'image_url', image_url: { url: await resolveMediaInput(raw) } }
+}
+
 const MIME_BY_EXT: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp',
   heic: 'image/heic', svg: 'image/svg+xml', tif: 'image/tiff', tiff: 'image/tiff',
@@ -218,7 +241,9 @@ function assetTypeOf(name: string): 'Image' | 'Video' | 'Audio' | undefined {
 }
 
 /** Public video model ids whose request reads the first frame from the scalar `image` field rather than images[]. */
-const FIRST_FRAME_AS_IMAGE = new Set(['kling-v2-6', 'kling-video-o1', 'kling-v3-omni', 'kling-effects', 'dreamactor-v2', 'v3.1-fast-start-end', 'wan-animate'])
+const FIRST_FRAME_AS_IMAGE = new Set(['kling-v2-6', 'kling-video-o1', 'kling-v3-omni', 'kling-effects', 'dreamactor-v2', 'v3.1-fast-start-end', 'wan-animate',
+  // 0.12: the catalog id of wan-animate — only the alias was listed, so the catalog id sent images[] and the route got no picture.
+  'wan-2.2-animate'])
 
 /**
  * Public video model ids whose route takes the first frame ONLY from `first_frame_url` and reads images[] as
@@ -234,6 +259,10 @@ const FIRST_FRAME_AS_URL = new Set([
   'dreamina-seedance-2.0', 'dreamina-seedance-2.0-fast', 'dreamina-seedance-2.0-mini',
   'wan-3.0-video', 'kling-4.0', 'kling-4.0-flash', 'ltx-2.5-fast', 'ltx-2.5-pro', 'muse-video', 'gemini-omni-1.2-flash',
   'flux-3-max', 'wan-2.2-i2v-spicy', 'wan-2.7-i2v-spicy', 'minimax-h3-max-turbo', 'minimax-h3-rh-enhanced',
+  // 0.12 (checked against video-generations.ts, 2026-12-05): these read the first frame from first_frame_url and
+  // turn images[] into reference images, so image-to-video quietly became reference-to-video.
+  'kling-3.0-turbo', 'kling-v3-turbo', 'magi-2', 'gemini-omni-1.1-flash', 'wan-3.0-spicy', 'wan3.0-spicy',
+  'happywan', 'happywan-preview',
 ])
 
 /** "kling-4-0" → "kling-4.0", "seedance-2-0-fast" → "seedance-2.0-fast"; lower-cased. */
@@ -586,23 +615,29 @@ export function buildServer(): McpServer {
 
   server.tool(
     'chat',
-    'Chat / text completion with any LLM on apimodels.app (GPT-6.1, Claude, Gemini, GLM, DeepSeek, Qwen, …). Returns the assistant reply text.',
+    'Chat / text completion with any LLM on apimodels.app (GPT-6.1, Claude, Gemini, GLM, DeepSeek, Qwen, MiniMax, Grok, …), optionally about one image. Also the two vision tools on the same endpoint: unlimited-ocr-2 (document OCR: an image or a PDF in, Markdown out, $0.001 per page) and unlimited-svg (an image in, editable SVG code out, $0.01 per image) — pass the file in image_url, no prompt needed. Returns the assistant reply text.',
     {
-      prompt: z.string().describe('The user message / prompt.'),
-      model: z.string().default('gpt-6.1-sol').describe('Model id, e.g. gpt-6.1-sol, gpt-6.2-sol, gpt-6.2-astra, gpt-6-sol, claude-opus-5-5, claude-fable-5-2, claude-sonnet-5-5 (Claude Sonnet 5.5, fast and strong at coding and agent work, $1.20 / $6 per 1M tokens), claude-sonnet-5, gemini-3-pro-preview, gemini-4-carbon, qwen4-max, deepseek-v4-pro. Call list_models for the full list.'),
+      prompt: z.string().optional().describe('The user message / prompt. Required, except with unlimited-ocr-2 / unlimited-svg where the file alone is enough.'),
+      model: z.string().default('gpt-6.1-sol').describe('Model id, e.g. gpt-6.1-sol, gpt-6.2-sol, gpt-6.2-astra, gpt-6-sol, claude-opus-5-5, claude-fable-5-2, claude-sonnet-5-5 (Claude Sonnet 5.5, fast and strong at coding and agent work, $1.20 / $6 per 1M tokens), claude-sonnet-5, gemini-3-pro-preview, gemini-4-carbon, gemini-4-argon, qwen4-max, deepseek-v4-pro, minimax-m4 ($0.80 / $3.10 per 1M tokens), grok-4.7, glm-5.4. Vision tools: unlimited-ocr-2 (OCR, image or PDF), unlimited-svg (image to SVG). Call list_models for the full list.'),
+      image_url: z.string().optional().describe('Optional single image for the model to look at — and the input of unlimited-ocr-2 (an image or a PDF, up to 20 pages per call) and unlimited-svg (PNG / JPEG / WebP). Accepts a public https:// URL, a LOCAL FILE PATH, a localhost URL or a data: URI; local images are uploaded for you, local PDFs (up to 20 MB) are sent inline.'),
+      pages: z.string().optional().describe('unlimited-ocr-2 with a PDF: which pages to read, e.g. "1-3" or "2,5". Default: the first 20.'),
       system: z.string().optional().describe('Optional system prompt.'),
       max_tokens: z.number().int().positive().optional().describe('Optional max output tokens.'),
     },
     { title: 'Chat', ...BILLABLE },
-    async ({ prompt, model, system, max_tokens }) => {
+    async ({ prompt, model, image_url, pages, system, max_tokens }) => {
       try {
+        if (!prompt && !image_url) throw new Error('Pass a prompt, or an image_url for unlimited-ocr-2 / unlimited-svg.')
+        const parts: Array<Record<string, unknown>> = []
+        if (prompt) parts.push({ type: 'text', text: prompt })
+        if (image_url) parts.push(await chatFilePart(image_url))
         const messages = [
           ...(system ? [{ role: 'system', content: system }] : []),
-          { role: 'user', content: prompt },
+          { role: 'user', content: image_url ? parts : prompt },
         ]
         const res = await apiFetch('/chat/completions', {
           method: 'POST',
-          body: JSON.stringify({ model, messages, ...(max_tokens ? { max_tokens } : {}) }),
+          body: JSON.stringify({ model, messages, ...(max_tokens ? { max_tokens } : {}), ...(pages ? { pages } : {}) }),
         })
         const reply = res?.choices?.[0]?.message?.content
         return text(typeof reply === 'string' ? reply : JSON.stringify(res))
@@ -615,7 +650,7 @@ export function buildServer(): McpServer {
     'Generate an image from a text prompt, or edit / combine input images. Returns the URL(s) of the generated image(s), valid 30 days, plus a downscaled preview when the client can show tool-result images to you. Images take about 50 s (9 in 10 within 90 s); if the task is still running when wait_seconds is up you get a task id — call get_task with it, do not resubmit. If you cannot see the image in the result, call review_image with the returned URL to get a written critique and a revised prompt, then generate again. Roughly $0.025 per image on the default model; gpt-image-2-lite is $0.01. gpt-image-2.6-flare / gpt-image-2.6-sunburst can also return an animated GIF (output_format "gif", 2–16 frames) or an SVG vector (output_format "svg", text-to-image only, $0.0315); a GIF on a solid green screen comes back with the green keyed out to transparent (pass background "opaque" to keep it).',
     {
       prompt: z.string().optional().describe('Text description of the image to generate (or the edit to make). Required, except with layer_decomposition where it is optional.'),
-      model: z.string().default('gpt-image-2').describe('Image model id, e.g. gpt-image-2, gpt-image-2.6-flare (GIF / SVG output, markup-image edits, up to 16 references), gpt-image-2.6-sunburst (highest fidelity), gpt-image-2.5-flare, flux-2-klein-4b ($0.006, fastest, up to 3 reference images), gpt-image-2-lite, gemini-3-pro-image, gemini-3-pro-image-gemini ($0.03 flat), qwen3-image (small in-image text), gemini-3.1-flash-image, nano-banana-2-1 (Google Nano Banana 2.1: $0.022 1K / $0.036 2K / $0.06 4K, accurate in-image text, 15 aspect ratios incl. 21:9 and 1:8), doubao-seedream-5-0-flash ($0.03, fast, 1K/2K; supports background and layer_decomposition), doubao-seedream-5-0-pro ($0.03 1K / $0.06 2K, precise region edits). Also: doubao-seedream-5-5, kling-image-4.0, mai-image-2.7, mai-image-2.7-flash, minimax-h3-image. Call list_models for the full list.'),
+      model: z.string().default('gpt-image-2').describe('Image model id, e.g. gpt-image-2, gpt-image-2.6-flare (GIF / SVG output, markup-image edits, up to 16 references), gpt-image-2.6-sunburst (highest fidelity), gpt-image-2.5-flare, flux-2-klein-4b ($0.006, fastest, up to 3 reference images), gpt-image-2-lite, gemini-3-pro-image, gemini-3-pro-image-gemini ($0.03 flat), qwen3-image (small in-image text), gemini-3.1-flash-image, nano-banana-2-1 (Google Nano Banana 2.1: $0.022 1K / $0.036 2K / $0.06 4K, accurate in-image text, 15 aspect ratios incl. 21:9 and 1:8), doubao-seedream-5-0-flash ($0.03, fast, 1K/2K; supports background and layer_decomposition), doubao-seedream-5-0-pro ($0.03 1K / $0.06 2K, precise region edits). Also: doubao-seedream-5-5, kling-image-4.0, kling-image-4.0-long (very tall e-commerce / webpage images), kling-image-o1, kling-v3-image, mai-image-2.7, mai-image-2.7-flash, minimax-h3-image, muse-image, qwen-image-2.1 (tier "turbo" $0.016 or "pro" $0.04 in extra), grok-imagine-image-2. Call list_models for the full list.'),
       aspect_ratio: z.string().optional().describe('Optional aspect ratio, e.g. 1:1, 16:9, 9:16.'),
       resolution: z.string().optional().describe('Optional resolution tier, e.g. 1K, 2K, 4K.'),
       size: z.string().optional().describe('Optional exact pixel size "WIDTHxHEIGHT", e.g. 1024x1024 or 1536x1024 (models that take exact sizes, such as the gpt-image family). For a GIF this is the size of each frame.'),
@@ -709,16 +744,16 @@ export function buildServer(): McpServer {
     'Generate or process a video: text-to-video, image-to-video, first + last frame, multi-reference, lip sync and talking avatars (image or video + audio), motion transfer (image + driving video), upscaling and subtitle removal (video in). Submits the job and waits up to wait_seconds: returns the video URL(s) (valid 30 days) if it finishes in time, otherwise a task id — then call get_task with that id; never resubmit a running task. Video takes a median 2.5 minutes and 9 in 10 finish within 8 minutes, so expect one or two get_task calls. Video is the most expensive modality here — the default model is billed per second ($0.071/s at 480p, $0.153/s at 720p, so a 5-second 480p clip is about $0.36); pass model:"veo-3.1-fast-fhd" for a flat $0.088 per 8-second 1080p clip. Each model reads only the inputs it supports — check its page on apimodels.app/docs.',
     {
       prompt: z.string().optional().describe('Text description of the video. Required by generation models; optional for processing models (video-upscale, flashvsr, subtitle-erase, lip sync with audio).'),
-      model: z.string().default('seedance-2.0-fast').describe('Video model id. Generation: seedance-2.0-fast, seedance-2.0, seedance-2.0-mini, seedance-2.5, seedance-2.5-flash, wan-3.0-video, minimax-h3, minimax-h3-lite (from $0.01/s, up to 768p), ltx-2.5-fast, ltx-2.5-pro, ltx-2.3, grok-imagine-video-1.5, veo-3.1-fast-fhd ($0.088 flat), veo-3.1, kling-v2-6, kling-4.0, kling-4.0-flash (720p only, 3–20 s, $0.094/s, same fields as kling-4.0), gemini-omni-1.2-flash, muse-video. image_url is the FIRST FRAME (the clip starts from that picture); to have images used as references (characters, products, style) instead, pass reference_image_urls — seedance-2.5-lite takes reference images only. First + last frame (image_url + last_frame_url): seedance, kling, minimax-h3-lite, v3.1-fast-start-end. Talking avatar from a photo (image_url + audio_url): kling-avatar, omnihuman-2.0, ai-lipsync. Talking avatar from a video (video_url + audio_url): digital-human. Lip sync an existing video to new audio (video_url + audio_url, faces found automatically; optional face_index in extra): kling-lip-sync. Motion transfer (image_url + driving video_url): dreamactor-v2, wan-animate, kling-motion-control, kling-v3-motion-control. Video in: video-upscale and flashvsr (upscale; target in resolution), subtitle-erase. Call list_models for the full list.'),
+      model: z.string().default('seedance-2.0-fast').describe('Video model id. Generation: seedance-2.0-fast, seedance-2.0, seedance-2.0-mini, seedance-2.5, seedance-2.5-flash, wan-3.0-video, minimax-h3, minimax-h3-lite (from $0.01/s, up to 768p), ltx-2.5-fast, ltx-2.5-pro, ltx-2.3, grok-imagine-video-1.5, veo-3.1-fast-fhd ($0.088 flat), veo-3.1, kling-v2-6, kling-4.0, kling-4.0-flash (720p only, 3–20 s, $0.094/s, same fields as kling-4.0), kling-3.0-turbo ($0.11/s 720p, $0.133/s 1080p), gemini-omni-1.2-flash, gemini-omni-1.1-flash, muse-video, magi-2, wan-3.0-spicy (relaxed moderation, from $0.06/s), happywan (Alibaba limited preview until 2026-12-07, from $0.074/s, 2–45 s, up to 50 reference images; character replacement / video edit / extension of a reference_video_urls clip with extra {"reference_task_type": "edit"} or {"reference_task_type": "extend"}, aspect_ratio "adaptive", edit needs duration -1; extend returns only the new segment). image_url is the FIRST FRAME (the clip starts from that picture); to have images used as references (characters, products, style) instead, pass reference_image_urls — seedance-2.5-lite takes reference images only. First + last frame (image_url + last_frame_url): seedance, kling, minimax-h3-lite, v3.1-fast-start-end. Talking avatar from a photo (image_url + audio_url): kling-avatar, omnihuman-2.0, ai-lipsync. Edit a video by its elements (video_url + image_urls, edit_mode in extra): kling-multi-elements. Edit or extend a video (video_url): gemini-omni-1.2-flash-edit, gemini-omni-1.2-flash-extend. Talking avatar from a video (video_url + audio_url): digital-human. Lip sync an existing video to new audio (video_url + audio_url, faces found automatically; optional face_index in extra): kling-lip-sync. Motion transfer (image_url + driving video_url): dreamactor-v2, wan-2.2-animate, kling-motion-control, kling-v3-motion-control. Video in: video-upscale and flashvsr (upscale; target in resolution), subtitle-erase. Call list_models for the full list.'),
       aspect_ratio: z.string().optional().describe('Optional aspect ratio, e.g. 16:9, 9:16, 1:1.'),
       resolution: z.string().optional().describe('Optional resolution, e.g. 480p, 720p, 1080p.'),
       duration: z.union([z.number(), z.string()]).optional().describe('Optional duration in seconds, e.g. 5 or 10.'),
       image_url: z.string().optional().describe('Optional first frame (image-to-video: the clip starts from it) or the subject image for avatars and motion transfer. Accepts a public https:// URL, a LOCAL FILE PATH, a localhost URL, a data: URI or an asset:// reference — local sources are uploaded for you automatically.'),
       last_frame_url: z.string().optional().describe('Optional last frame for first + last frame models (e.g. v3.1-fast-start-end, seedance). Same accepted forms as image_url.'),
       image_urls: z.array(z.string()).optional().describe('Several input images for models that take more than one (e.g. omnihuman-2.0, multi-image references). Same accepted forms as image_url.'),
-      reference_image_urls: z.array(z.string()).optional().describe('Seedance 2.x / Kling Omni reference images (characters, products, style), up to 9 on Seedance. asset:// references from upload_asset are accepted for a fixed real person.'),
-      reference_video_urls: z.array(z.string()).optional().describe('Seedance 2.x reference videos (camera move, motion, edit target).'),
-      reference_audio_urls: z.array(z.string()).optional().describe('Seedance 2.x reference audio (voice, music, sound).'),
+      reference_image_urls: z.array(z.string()).optional().describe('Reference images (characters, products, style) for Seedance 2.x, Kling Omni / 4.0, Wan 3.0, HappyWan (up to 50, e.g. the character to swap in) and others; up to 9 on Seedance. asset:// references from upload_asset are accepted for a fixed real person.'),
+      reference_video_urls: z.array(z.string()).optional().describe('Reference videos (camera move, motion, edit target) for Seedance 2.x, Wan 3.0 and HappyWan — on HappyWan the clip to edit, re-cast or extend.'),
+      reference_audio_urls: z.array(z.string()).optional().describe('Reference audio (voice, music, sound) for Seedance 2.x, Wan 3.0 and HappyWan.'),
       video_url: z.string().optional().describe('Input video for lip sync, motion transfer (driving video), upscaling, subtitle removal or video edits. Same accepted forms as image_url; local videos up to 100 MB are uploaded for you.'),
       audio_url: z.string().optional().describe('Input audio for talking avatars and lip sync (kling-avatar, kling-lip-sync, omnihuman-2.0, digital-human, ai-lipsync). Same accepted forms as image_url; local audio up to 10 MB.'),
       negative_prompt: z.string().optional().describe('Optional: what to avoid (models that support it).'),
@@ -812,14 +847,14 @@ export function buildServer(): McpServer {
    */
   server.tool(
     'text_to_speech',
-    'Convert text to speech. Returns the audio file URL (valid 30 days). MiniMax (default, about $0.004 for a short line, $0.04 per 1000 characters), ElevenLabs eleven-tts-v3 / v4 / flash / turbo / multilingual (most natural, 70+ languages), Fish fish-s2.1-pro / fish-drama-3 (voice cloning library, expressive drama voices) and kling-tts. Find voices with list_voices.',
+    'Convert text to speech. Returns the audio file URL (valid 30 days). MiniMax (default, about $0.004 for a short line, $0.04 per 1000 characters), ElevenLabs eleven-tts-v3 / v4 / flash / turbo / multilingual (most natural, 70+ languages), Fish fish-s2.1-pro / fish-drama-3 (voice cloning library, expressive drama voices), kling-tts, ByteDance seed-tts-3.0 (Chinese, English and dialect voices; voice ids end in _v3_uranus_bigtts, e.g. multi_female_tuanzi_v3_uranus_bigtts (default) or multi_male_jamie_v3_uranus_bigtts, full list at https://apimodels.app/docs/seed-tts; style hints in extra {"instructions": "…"}) and sparkvoice-1.0 (free until 2026-12-31, then $0.05 per 1000 characters). Find voices with list_voices.',
     {
       text: z.string().describe('The text to speak.'),
       model: z
         .string()
         .default('minimax-speech-02-turbo')
         .describe(
-          'TTS model id: minimax-speech-02-turbo (fast), minimax-speech-02-hd, minimax-speech-2.6-hd, minimax-speech-2.8-hd / -turbo; eleven-tts-v3, eleven-tts-v4, eleven-tts-v4-turbo, eleven-tts-flash, eleven-tts-turbo, eleven-tts-multilingual; fish-s2.1-pro, fish-s2.1-pro-free, fish-drama-3; kling-tts.',
+          'TTS model id: minimax-speech-02-turbo (fast), minimax-speech-02-hd, minimax-speech-2.6-hd, minimax-speech-2.8-hd / -turbo; eleven-tts-v3, eleven-tts-v4, eleven-tts-v4-turbo, eleven-tts-flash, eleven-tts-turbo, eleven-tts-multilingual; fish-s2.1-pro, fish-s2.1-pro-free, fish-drama-3; kling-tts; seed-tts-3.0; sparkvoice-1.0.',
         ),
       voice_id: z
         .string()
@@ -978,9 +1013,9 @@ export function buildServer(): McpServer {
 
   server.tool(
     'generate_audio',
-    'Music, sound effects and audio processing on /v1/audio/generations: suno-v5 (songs with vocals or instrumental, from a description or your own lyrics), eleven-sfx-v3 and kling-sound-effects (sound effects from text), kling-video-to-audio (soundtrack for a video), eleven-dialogue (multi-speaker dialogue), eleven-dubbing (translate the speech in an audio / video file), eleven-isolator (strip background noise and music, keep the voice). For plain text-to-speech use text_to_speech; to turn speech into text use transcribe_audio. Returns the audio URL(s), valid 30 days; long jobs (music, dubbing) hand back a task id for get_task.',
+    'Music, sound effects and audio processing on /v1/audio/generations: suno-v5 (songs with vocals or instrumental, from a description or your own lyrics), eleven-sfx-v3 and kling-sound-effects (sound effects from text), kling-video-to-audio (soundtrack for a video), eleven-dialogue (multi-speaker dialogue), eleven-dubbing (translate the speech in an audio / video file), eleven-isolator (strip background noise and music, keep the voice), and ByteDance Seed Audio 1.5: seed-audio-1.5 (speech with ambient sound from a prompt that describes the scene AND quotes the exact lines to speak — sound effects or music alone are refused; optionally in the voices of up to six reference_audio_urls samples or matching one image_url; $0.004/s), seed-audio-1.5-video-to-audio (sound and dialogue for a video_url; the prompt describes the sound and quotes the lines; $0.025/s), seed-audio-1.5-video-dubbing (dub the speech of a video_url into target_lang, 30 languages, no prompt; returns the dubbed video; $0.0167/s), seed-audio-1.5-audio-separation (split an audio_url recording into tracks; the prompt says how many and what each keeps, e.g. "Split into 2 tracks: dialogue, background"; $0.0015/s per track). For plain text-to-speech use text_to_speech; to turn speech into text use transcribe_audio. Returns the audio URL(s), valid 30 days; long jobs (music, dubbing) hand back a task id for get_task.',
     {
-      model: z.string().describe('suno-v5, eleven-sfx-v3, kling-sound-effects, kling-video-to-audio, eleven-dialogue, eleven-dubbing or eleven-isolator. Call list_models for the full audio list.'),
+      model: z.string().describe('suno-v5, eleven-sfx-v3, kling-sound-effects, kling-video-to-audio, eleven-dialogue, eleven-dubbing, eleven-isolator, seed-audio-1.5, seed-audio-1.5-video-to-audio, seed-audio-1.5-video-dubbing or seed-audio-1.5-audio-separation. Call list_models for the full audio list.'),
       prompt: z.string().optional().describe('suno-v5: what the song should be about and sound like (the model writes the lyrics); with your own lyrics it is used as the style when tags is empty. Sound effects: describe the sound, e.g. "glass shattering on a tile floor".'),
       lyrics: z.string().optional().describe('suno-v5: your own lyrics (use write_lyrics to draft them). Leave out for lyrics written by the model.'),
       tags: z.string().optional().describe('suno-v5: style tags, e.g. "lo-fi hip hop, mellow, female vocals".'),
@@ -988,16 +1023,18 @@ export function buildServer(): McpServer {
       instrumental: z.boolean().optional().describe('suno-v5: true for no vocals.'),
       duration_seconds: z.number().optional().describe('Sound effects: length in seconds (eleven-sfx-v3).'),
       inputs: z.array(z.object({ text: z.string(), voice_id: z.string() })).optional().describe('eleven-dialogue: the lines in order, each { text, voice_id } (voices from list_voices provider "elevenlabs").'),
-      audio_url: z.string().optional().describe('eleven-isolator: the audio to clean. Public URL, LOCAL FILE PATH, localhost URL or data: URI (local files up to 10 MB are uploaded for you).'),
-      video_url: z.string().optional().describe('kling-video-to-audio: the video to add sound to. Same accepted forms; local videos up to 100 MB.'),
+      reference_audio_urls: z.array(z.string()).optional().describe('seed-audio-1.5: up to six voice samples (wav / mp3) whose voices the speech should use. Same accepted forms as audio_url.'),
+      image_url: z.string().optional().describe('seed-audio-1.5: one reference image the sound should match (not together with reference_audio_urls). Same accepted forms as audio_url.'),
+      audio_url: z.string().optional().describe('eleven-isolator: the audio to clean; seed-audio-1.5-audio-separation: the recording to split (2–360 s). Public URL, LOCAL FILE PATH, localhost URL or data: URI (local files up to 10 MB are uploaded for you).'),
+      video_url: z.string().optional().describe('kling-video-to-audio / seed-audio-1.5-video-to-audio: the video to add sound to; seed-audio-1.5-video-dubbing: the video to dub (4–360 s). Same accepted forms; local videos up to 100 MB.'),
       source_url: z.string().optional().describe('eleven-dubbing: the audio or video whose speech to translate. Same accepted forms.'),
-      target_lang: z.string().optional().describe('eleven-dubbing: target language code, e.g. es, ja, zh.'),
+      target_lang: z.string().optional().describe('eleven-dubbing / seed-audio-1.5-video-dubbing: target language code, e.g. es, ja, zh. Seed Audio takes zh, en, ja, ko, de, fr, pt-BR, pt-PT, es-ES, es-MX, th, id, vi, ms, fil, it, ru, nl, pl, tr, sv, ar, fi, da, no, cs, hu, el, ro, hi (case-sensitive).'),
       source_lang: z.string().optional().describe('eleven-dubbing: source language code (optional, detected if omitted).'),
       extra: z.record(z.unknown()).optional().describe('Optional model-specific parameters passed through as-is, e.g. {"continue_clip_id": "…", "continue_at": 30} to extend a Suno song, {"num_speakers": 2} for dubbing, {"prompt_influence": 0.5} for sound effects. See apimodels.app/docs.'),
       wait_seconds: waitSecondsParam('audio'),
     },
     { title: 'Generate audio', ...BILLABLE },
-    async ({ model, prompt, lyrics, tags, title, instrumental, duration_seconds, inputs, audio_url, video_url, source_url, target_lang, source_lang, extra, wait_seconds }) => {
+    async ({ model, prompt, lyrics, tags, title, instrumental, duration_seconds, inputs, reference_audio_urls, image_url, audio_url, video_url, source_url, target_lang, source_lang, extra, wait_seconds }) => {
       try {
         // Suno ignores `prompt`: its description mode reads `description` (lyrics written by the model) and its
         // custom mode reads lyrics + tags (style) — see the backend's suno-modes.ts. Map the one prompt field onto those.
@@ -1014,9 +1051,13 @@ export function buildServer(): McpServer {
           ...(instrumental != null ? { instrumental } : {}),
           ...(duration_seconds != null ? { duration_seconds } : {}),
           ...(inputs?.length ? { inputs } : {}),
-          ...(target_lang ? { target_lang } : {}),
+          // Seed Audio 1.5 reads target_language (the Eleven route reads target_lang); seed-audio-15-adapter.ts.
+          ...(target_lang ? (/^seed-audio/i.test(model) ? { target_language: target_lang } : { target_lang }) : {}),
           ...(source_lang ? { source_lang } : {}),
         }
+        const voices = await resolveMediaList(reference_audio_urls)
+        if (voices) body.reference_audio_urls = voices
+        if (image_url) body.image_urls = [await resolveMediaInput(image_url)]
         if (audio_url) body.audio_url = await resolveMediaInput(audio_url)
         if (video_url) body.video_url = await resolveMediaInput(video_url)
         if (source_url) body.source_url = await resolveMediaInput(source_url)

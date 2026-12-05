@@ -93,15 +93,15 @@ Three smaller connectors run on the same server, each with only the tools for on
 |------|--------------|
 | `get_balance` | Your apimodels balance in USD — the agent checks it before a batch. |
 | `list_models` | Every model id, grouped by endpoint, with the tool that calls it. |
-| `chat` | Chat / text completion with any LLM (`gpt-6.1-sol`, `claude-opus-5-5`, `gemini-3-pro-preview`, …). |
+| `chat` | Chat / text completion with any LLM (`gpt-6.1-sol`, `claude-opus-5-5`, `gemini-3-pro-preview`, `minimax-m4`, …), optionally about one image (`image_url`). Also document OCR with `unlimited-ocr-2` (an image or a PDF in, Markdown out, $0.001 per page) and image-to-SVG with `unlimited-svg` ($0.01). |
 | `generate_image` | Text-to-image and edits, with up to 16 reference images (`image_urls`), masks and markup images, exact `size`, `n`, `quality` and `output_format` — including animated GIF (`frame_count`, `frame_duration_ms`) and SVG on `gpt-image-2.6-flare` / `-sunburst`. Returns the URL(s) plus a preview the model can look at. With `doubao-seedream-5-0-flash` it can keep a transparent background or split an image into named transparent layers. |
 | `review_image` | A vision model critiques an image against your brief and proposes a revised prompt. |
-| `generate_video` | Text-to-video, image-to-video, first + last frame, reference images / videos / audio (Seedance), talking avatars and lip sync (image or video + `audio_url`), motion transfer (image + driving video), upscaling and subtitle removal. |
+| `generate_video` | Text-to-video, image-to-video, first + last frame, reference images / videos / audio (Seedance, Wan 3.0, HappyWan), character replacement, video edit and extension (`happywan`, `gemini-omni-1.2-flash-edit` / `-extend`), talking avatars and lip sync (image or video + `audio_url`), motion transfer (image + driving video), upscaling and subtitle removal. |
 | `get_task` | Wait for / check on any image, video, audio or transcription task that came back as still running. |
-| `text_to_speech` | Speech from MiniMax, ElevenLabs (`eleven-tts-v3`, `v4`, flash, turbo, multilingual), Fish and Kling voices; returns the audio URL (ElevenLabs can also be saved to a local file). |
+| `text_to_speech` | Speech from MiniMax, ElevenLabs (`eleven-tts-v3`, `v4`, flash, turbo, multilingual), Fish, Kling, ByteDance `seed-tts-3.0` and `sparkvoice-1.0` voices; returns the audio URL (ElevenLabs can also be saved to a local file). |
 | `list_voices` | Search 12,000+ MiniMax, ElevenLabs and Fish voices by language, gender or keyword, the Kling voices for `kling-tts`, or your own clones (`mine: true`). Free. |
 | `clone_voice` · `delete_voice` | Clone a voice from an audio sample — MiniMax ($1.41), ElevenLabs (free, kept 24 hours) or Fish (first 20 free) — and delete clones you no longer need. |
-| `generate_audio` | Music with `suno-v5` (from a description or your own lyrics), sound effects, a soundtrack for a video, multi-speaker dialogue, dubbing into another language, and voice isolation. |
+| `generate_audio` | Music with `suno-v5` (from a description or your own lyrics), sound effects, a soundtrack for a video, multi-speaker dialogue, dubbing into another language, and voice isolation; ByteDance Seed Audio 1.5 for speech with ambient sound (up to six reference voices), sound for a video, video dubbing into 30 languages and splitting a recording into tracks. |
 | `transcribe_audio` | Speech to text with `nemotron-3.5-transcribe`: the full text of an audio file or a video's audio track, plus a `transcript_url` to the complete JSON. Optional word-level timestamps with speaker labels (`timestamps`), or translation (`target_language`). $0.0025 per audio minute. |
 | `write_lyrics` | Draft lyrics, a title and style tags for `suno-v5`. Free. |
 | `embed` | Embedding vectors (`text-embedding-3-small` / `-large`). |
@@ -270,6 +270,7 @@ The installer test never touches your real home directory: every run gets a temp
 
 ## Changelog
 
+- **0.12.0** — `chat` takes one image or PDF (`image_url`, `pages`): document OCR with `unlimited-ocr-2`, image-to-SVG with `unlimited-svg`, and questions about a picture for vision LLMs. `generate_audio` covers Seed Audio 1.5 (voice samples in `reference_audio_urls`, a reference `image_url`, `target_lang` for dubbing). Image-to-video now starts from the picture on `kling-3.0-turbo`, `magi-2`, `gemini-omni-1.1-flash`, `wan-3.0-spicy` and `happywan` (they used it as a reference), and `wan-2.2-animate` receives it at all. Tool descriptions list the models added since 0.11 (HappyWan, Seed TTS 3.0, SparkVoice, MiniMax M4, Kling 3.0 Turbo, Kling image models, Muse, Qwen Image 2.1 …).
 - **0.10.0** — `apimodels-mcp install` / `uninstall`: adds the server to Claude Code, Codex, Claude Desktop, Cursor, VS Code, Windsurf / Devin Desktop, Gemini CLI and OpenCode in one go — hosted server with OAuth where the client supports it, local server elsewhere; merges instead of overwriting, keeps comments, writes a backup first, `--dry-run` shows the exact changes.
 
 - **0.9.0** — `transcribe_audio`: speech to text with `nemotron-3.5-transcribe` (word-level timestamps, speaker labels, translation); `get_task` prints the text of a transcription task. `kling-4.0-flash` listed for `generate_video`.
