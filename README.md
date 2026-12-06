@@ -2,9 +2,16 @@
 
 [![apimodels/apimodels-mcp MCP server](https://glama.ai/mcp/servers/apimodels/apimodels-mcp/badges/score.svg)](https://glama.ai/mcp/servers/apimodels/apimodels-mcp)
 
-MCP server for [apimodels.app](https://apimodels.app) — call **image, video, LLM chat, text-to-speech and speech-to-text** models with one API key, from Claude Desktop, Cursor, or any MCP client.
+MCP server for **APIMODELS** ([apimodels.app](https://apimodels.app)) — connect via **Hosted OAuth** (`https://api.apimodels.app/mcp`) or local `npx` to call **190+ LLM, image, video, speech, music, 30-language video dubbing, PDF OCR and vector SVG** models from Claude Code, Claude Desktop, Cursor, Codex, VS Code, or any MCP client.
 
-One key unlocks GPT-6.1, Claude, Gemini, GLM, DeepSeek, Qwen, Seedance, Veo, Kling, gpt-image-2, Gemini Image, MiniMax speech and more — billed in USD, you only pay for successful generations.
+One prepaid USD balance unlocks GPT-6.1, Claude, Gemini, GLM, DeepSeek, Qwen, Veo 3.1, Seedance 2.5, Kling 4.0, Grok Imagine Video 1.5, gpt-image-2, Gemini Image, ByteDance Seed Audio 1.5, Suno v5, MiniMax & ElevenLabs speech, Unlimited-OCR-2, Unlimited-SVG and more — backed by multi-channel automatic failover, publicly verified 30-day success rates ([apimodels.app/reliability](https://apimodels.app/reliability)), and `$0.00` billing on failed tasks.
+
+## Key features
+
+- **Zero-install Hosted OAuth or local CLI** — connect directly to `https://api.apimodels.app/mcp` (Streamable HTTP + browser OAuth, plus focused `/mcp/transcribe`, `/mcp/social`, and `/mcp/design` connectors) or run `npx -y apimodels-mcp install` locally for direct file uploads.
+- **22 tools across 190+ multimodal models** — frontier LLM chat, commercial video (`generate_video`), image generation + vision self-critique (`generate_image`, `review_image`), 30-language video dubbing, foley & stem splits (`generate_audio` with Seed Audio 1.5 & Suno v5), 12,000+ TTS voices & voice cloning, offline speech-to-text (`$0.0025/min`), PDF-to-Markdown OCR (`$0.001/page`), and editable vector graphics (`$0.01`).
+- **Timeout-safe async polling** — long video and audio jobs return a `task_id` before client 60-second timeouts hit; `get_task` resumes waiting without duplicate submissions or double billing.
+- **Production reliability & transparent USD billing** — multi-channel automatic failover, live 30-day reliability telemetry, pay-as-you-go rates below official list prices, `$0.20` signup trial credit, and `$0.00` charged on failed tasks.
 
 ## Install: one command for every client on your machine
 
@@ -50,12 +57,12 @@ Coding agents are good at planning — scripts, shot lists, prompts, editing wit
 2. **Install the plugin.**
    - Claude Code (2.1.275 or later):
      ```
-     /plugin install apimodels --marketplace stimQQ/apimodels-mcp
+     /plugin install apimodels --marketplace apimodels/apimodels-mcp
      ```
-     Older versions: `/plugin marketplace add stimQQ/apimodels-mcp`, then `/plugin install apimodels@apimodels`.
+     Older versions: `/plugin marketplace add apimodels/apimodels-mcp`, then `/plugin install apimodels@apimodels`.
    - Codex:
      ```bash
-     codex plugin marketplace add stimQQ/apimodels-mcp
+     codex plugin marketplace add apimodels/apimodels-mcp
      codex plugin add apimodels@apimodels
      ```
      Only have the Codex desktop app and no `codex` command? Use `npx -y @openai/codex` in place of `codex` — it runs the official CLI on the fly and shares the app's config.
