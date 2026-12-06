@@ -1,5 +1,7 @@
 # apimodels-mcp
 
+[![apimodels/apimodels-mcp MCP server](https://glama.ai/mcp/servers/apimodels/apimodels-mcp/badges/score.svg)](https://glama.ai/mcp/servers/apimodels/apimodels-mcp)
+
 MCP server for [apimodels.app](https://apimodels.app) — call **image, video, LLM chat, text-to-speech and speech-to-text** models with one API key, from Claude Desktop, Cursor, or any MCP client.
 
 One key unlocks GPT-6.1, Claude, Gemini, GLM, DeepSeek, Qwen, Seedance, Veo, Kling, gpt-image-2, Gemini Image, MiniMax speech and more — billed in USD, you only pay for successful generations.
@@ -275,6 +277,10 @@ The installer test never touches your real home directory: every run gets a temp
 
 - **0.9.0** — `transcribe_audio`: speech to text with `nemotron-3.5-transcribe` (word-level timestamps, speaker labels, translation); `get_task` prints the text of a transcription task. `kling-4.0-flash` listed for `generate_video`.
 - **0.8.0** — every `/v1` endpoint as a tool (music, sound effects, dubbing, embeddings, media extraction, Jev), the asset library, voice cloning.
+
+## Inspect and test on Glama
+
+You can browse all 22 tool schemas, check the live endpoint health and quality score on the [Glama MCP server listing](https://glama.ai/mcp/servers/apimodels/apimodels-mcp) (and the [hosted OAuth MCP connector](https://glama.ai/mcp/connectors/io.github.stimQQ/apimodels-mcp)), or test tool calls directly in the browser with [MCP Inspector](https://glama.ai/mcp/inspector) before installing locally.
 
 ## License
 
