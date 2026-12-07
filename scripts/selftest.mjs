@@ -301,7 +301,7 @@ ok('delete_asset', r.req?.body.id === 'asset-1' && /Deleted asset asset-1/.test(
 
 console.log('\n— 0.12.0: model coverage —')
 // first frame for the models added on 2026-12-05 (checked against the backend's video-generations.ts)
-for (const m of ['kling-3.0-turbo', 'kling-3-0-turbo', 'kling-v3-turbo', 'magi-2', 'gemini-omni-1.1-flash', 'wan-3.0-spicy', 'happywan', 'happywan-preview']) {
+for (const m of ['kling-3.0-turbo', 'kling-3-0-turbo', 'kling-v3-turbo', 'magi-2', 'gemini-omni-1.1-flash', 'wan-3.0-spicy', 'happywan', 'happywan-prime', 'happywan-preview']) {
   const fb = await ff(m)
   ok(`${m}: first frame as first_frame_url`, fb.first_frame_url === 'https://cdn.test/a.png' && fb.images === undefined && fb.image === undefined, JSON.stringify(fb))
 }
