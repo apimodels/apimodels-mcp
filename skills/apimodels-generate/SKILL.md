@@ -1,6 +1,6 @@
 ---
 name: apimodels-generate
-description: Generate images, videos, or speech (text-to-speech) through apimodels.app using one API key. Use when the user asks to create/generate an image, a video, or to turn text into speech/audio, and an apimodels.app key is available. Covers models like gpt-image-2, Gemini, Seedance 2.0, Veo, Kling, Grok Video, and MiniMax speech.
+description: Generate images, videos, or speech (text-to-speech) through apimodels.app using one API key. Use when the user asks to create/generate an image, a video, or to turn text into speech/audio, and an apimodels.app key is available. Covers models like HappyWan (Wan 4.0, 2-45s), Seedance 2.5, Kling 4.0, Veo 3.1, Grok Video 1.5, gpt-image-2, Gemini Image, and MiniMax/SparkVoice speech.
 ---
 
 # apimodels-generate
@@ -43,7 +43,7 @@ APIMODELS_API_KEY=$APIMODELS_API_KEY node scripts/generate.mjs \
   --type video --prompt "a timelapse of a city at night" --model seedance-2.0-fast --resolution 720p --duration 5
 ```
 
-- Common video models: `seedance-2.0-fast`, `seedance-2.0`, `veo-3.1-fast-fhd` ($0.088 flat per 8-second 1080p clip), `veo-3.1`, `grok-video-3`, `kling-v2-6`, `kling-4.0`, `kling-4.0-flash` (720p only, 3–20 s, $0.094 per second).
+- Common video models: `happywan` (Alibaba Wan 4.0 GA, 2–45s native audio & 70 refs, $0.0625/$0.125/$0.25 per s) & `happywan-prime`, `seedance-2.5` (4–30s, $0.120/$0.270/$0.669 per s), `seedance-2.5-flash`, `kling-4.0` ($0.157/$0.235 per s), `kling-4.0-flash` (720p, 3–20 s, $0.094 per s), `veo-3.1`, `grok-imagine-video-1.5`.
 - Use the **dotted** public names. The bare internal forms (`seedance-2-fast`, `seedance-2`) appear in `GET /api/v1/models` but the generation endpoint rejects them with "Invalid model".
 - Optional: `--aspect_ratio`, `--resolution` (480p/720p/1080p), `--duration` (seconds), `--image_url` (first-frame / reference image for image-to-video).
 

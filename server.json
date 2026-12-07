@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.stimQQ/apimodels-mcp",
   "title": "apimodels",
-  "description": "Chat, image, video, speech, music and media models with one account — local (npx) or hosted.",
+  "description": "HappyWan (Wan 4.0 45s), Seedance 2.5, Kling 4.0, image, speech, music, OCR and chat models via hosted OAuth or npx.",
   "repository": {
     "url": "https://github.com/stimQQ/apimodels-mcp",
     "source": "github"
