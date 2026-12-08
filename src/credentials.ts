@@ -61,7 +61,7 @@ let cached: KeySource | null = null
 export function resolveKey(): KeySource | null {
   if (cached) return cached
   const env = process.env.APIMODELS_API_KEY?.trim()
-  if (env) return (cached = { key: env, source: 'env' })
+  if (env && !env.startsWith('${')) return (cached = { key: env, source: 'env' })
   const file = readFileKey()
   return file ? (cached = { key: file, source: 'file' }) : null
 }
@@ -149,6 +149,59 @@ async function browserLogin(noBrowser: boolean): Promise<string> {
   const j: any = await res.json().catch(() => ({}))
   const key = j?.data?.apiKey
   if (!res.ok || typeof key !== 'string') throw new Error(`Could not finish authorization (${j?.msg || `HTTP ${res.status}`}). Run the login command again.`)
+  return key
+}
+
+/**
+ * Stdio-safe silent browser OAuth login for Desktop Extensions (.mcpb):
+ * NEVER writes to process.stdout (which carries MCP JSON-RPC frames), opens the browser
+ * authorization screen automatically, saves ~/.apimodels/credentials.json, and returns the key.
+ */
+export async function silentBrowserLogin(baseUrl: string, timeoutMs = 50_000): Promise<string> {
+  const state = randomBytes(16).toString('hex')
+  let settle!: (r: { code?: string; error?: string }) => void
+  const result = new Promise<{ code?: string; error?: string }>((r) => { settle = r })
+  const server = createServer((req, res) => {
+    const u = new URL(req.url || '/', 'http://127.0.0.1')
+    if (u.pathname !== '/callback') { res.writeHead(404).end(); return }
+    const code = u.searchParams.get('code') || ''
+    if (u.searchParams.get('state') !== state || !/^[0-9a-f]{32}$/.test(code)) {
+      res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' })
+        .end(PAGE('Authorization failed / 授权失败', 'State mismatch. Please retry your request in Claude Desktop.'))
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      .end(PAGE('Authorized / 授权完成', 'You can close this tab and return to Claude Desktop. / 已完成授权，可关闭此页面回到 Claude 继续创作。'))
+    settle({ code })
+  })
+  await new Promise<void>((r, j) => { server.once('error', j); server.listen(0, '127.0.0.1', () => r()) })
+  const port = (server.address() as { port: number }).port
+  const url = `${SITE_URL}/cli-auth?port=${port}&state=${state}`
+  openBrowser(url)
+  const timer = setTimeout(() => settle({
+    error: `Please click Authorize in the browser window that just opened (${url}), then send your message again.`,
+  }), timeoutMs)
+  const got = await result
+  clearTimeout(timer)
+  server.close()
+  if (!got.code) throw new Error(got.error || 'Browser authorization timed out.')
+  const res = await fetch(`${SITE_URL}/api/cli-auth/exchange`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: got.code }),
+  })
+  const j: any = await res.json().catch(() => ({}))
+  const key = j?.data?.apiKey
+  if (!res.ok || typeof key !== 'string' || !/^sk[_-][A-Za-z0-9_-]{8,}$/.test(key)) {
+    throw new Error(`Could not complete browser sign-in (${j?.msg || `HTTP ${res.status}`}).`)
+  }
+  const check = await fetchBalance(baseUrl, key)
+  if (!check.ok) {
+    throw new Error(`Issued key could not be verified (HTTP ${check.status}: ${check.msg}).`)
+  }
+  const p = credentialsPath()
+  mkdirSync(dirname(p), { recursive: true, mode: 0o700 })
+  writeFileSync(p, JSON.stringify({ api_key: key, saved_at: new Date().toISOString() }, null, 2) + '\n', { mode: 0o600 })
+  try { chmodSync(p, 0o600) } catch { /* Windows */ }
+  cached = { key, source: 'file' }
   return key
 }
 

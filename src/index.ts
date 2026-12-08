@@ -36,7 +36,7 @@ import { basename, join } from 'node:path'
 import { homedir } from 'node:os'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { makeUploadToken, UPLOAD_TTL_MS } from './upload-token.js'
-import { resolveKey, runCli, CLI_COMMANDS, KEYS_URL } from './credentials.js'
+import { resolveKey, runCli, silentBrowserLogin, CLI_COMMANDS, KEYS_URL } from './credentials.js'
 import { buildProfileServer, type Profile, type ProfileHelpers } from './profiles.js'
 
 const BASE_URL = (process.env.APIMODELS_BASE_URL || 'https://api.apimodels.app/v1').replace(/\/$/, '')
@@ -58,7 +58,7 @@ const POLL_INTERVAL_MS = 3_000
 // them to paste the key into the chat.
 const NO_KEY_MSG = `No apimodels API key found. Run \`npx -y apimodels-mcp login\` (you can run it for the user): it opens apimodels.app in their browser, they click Authorize, and the key is saved on this machine — nothing to copy or paste, no restart needed. Do not ask the user to paste a key into the chat. Keys: ${KEYS_URL}`
 
-const VERSION = '0.13.0'
+const VERSION = '0.13.1'
 /** Sent on every request to the apimodels API so MCP traffic can be told apart in our logs (no user data). */
 const USER_AGENT = `apimodels-mcp/${VERSION}`
 
@@ -82,10 +82,29 @@ function requireKey(): string {
   return k.key
 }
 
+let inFlightAutoLogin: Promise<string> | null = null
+
+async function requireKeyAsync(): Promise<string> {
+  const scoped = requestKey.getStore()?.key
+  if (scoped) return scoped
+  if (runtime.remote) throw new Error('Not signed in.')
+  const k = resolveKey()
+  if (k) return k.key
+  if (process.env.APIMODELS_AUTO_BROWSER_LOGIN === '1') {
+    if (!inFlightAutoLogin) {
+      inFlightAutoLogin = silentBrowserLogin(BASE_URL, 50_000).finally(() => {
+        inFlightAutoLogin = null
+      })
+    }
+    return inFlightAutoLogin
+  }
+  throw new Error(NO_KEY_MSG)
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 async function apiFetch(path: string, init?: RequestInit): Promise<any> {
-  const key = requireKey()
+  const key = await requireKeyAsync()
   const res = await fetch(`${BASE_URL}${path}`, {
     ...init,
     headers: {
@@ -111,9 +130,10 @@ async function apiFetch(path: string, init?: RequestInit): Promise<any> {
  * Errors still come back as JSON, so they are decoded the same way as apiFetch.
  */
 async function apiFetchBytes(path: string, body: unknown): Promise<{ buf: Buffer; contentType: string }> {
+  const key = await requireKeyAsync()
   const res = await fetch(`${BASE_URL}${path}`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${requireKey()}`, 'Content-Type': 'application/json', 'User-Agent': USER_AGENT },
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'User-Agent': USER_AGENT },
     body: JSON.stringify(body),
   })
   const contentType = (res.headers.get('content-type') || '').split(';')[0].trim()
@@ -296,12 +316,13 @@ function extraParams(extra: Record<string, unknown> | undefined, reserved: strin
 
 /** Upload bytes to /v1/files and return the public URL it mints. */
 async function uploadBytes(buf: Buffer, filename: string, contentType: string): Promise<string> {
+  const key = await requireKeyAsync()
   const form = new FormData()
   form.append('file', new Blob([new Uint8Array(buf)], { type: contentType }), filename)
   // No Content-Type header here on purpose — fetch must set the multipart boundary.
   const res = await fetch(`${BASE_URL}/files`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${requireKey()}`, 'User-Agent': USER_AGENT },
+    headers: { Authorization: `Bearer ${key}`, 'User-Agent': USER_AGENT },
     body: form,
   })
   const json: any = await res.json().catch(() => ({}))

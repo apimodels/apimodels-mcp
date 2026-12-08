@@ -1,7 +1,7 @@
 {
   "name": "apimodels-mcp",
-  "version": "0.13.0",
-  "description": "MCP server for apimodels.app — call HappyWan (Wan 4.0 45s), Seedance 2.5, Kling 4.0, Veo 3.1, image, speech, transcription, music, OCR, SVG, and chat models with one account from Claude Code, Cursor, Codex, and any MCP client.",
+  "version": "0.13.1",
+  "description": "MCP server for apimodels.app \u2014 call HappyWan (Wan 4.0 45s), Seedance 2.5, Kling 4.0, Veo 3.1, image, speech, transcription, music, OCR, SVG, and chat models with one account from Claude Code, Cursor, Codex, and any MCP client.",
   "type": "module",
   "license": "MIT",
   "homepage": "https://apimodels.app",
