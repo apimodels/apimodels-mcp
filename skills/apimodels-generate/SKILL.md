@@ -43,7 +43,7 @@ APIMODELS_API_KEY=$APIMODELS_API_KEY node scripts/generate.mjs \
   --type video --prompt "a timelapse of a city at night" --model seedance-2.0-fast --resolution 720p --duration 5
 ```
 
-- Common video models: `happywan` (Alibaba Wan 4.0 GA, 2–45s native audio & 70 refs, $0.0625/$0.125/$0.25 per s) & `happywan-prime`, `seedance-2.5` (4–30s, $0.120/$0.270/$0.669 per s), `seedance-2.5-flash`, `kling-4.0` ($0.157/$0.235 per s), `kling-4.0-flash` (720p, 3–20 s, $0.094 per s), `veo-3.1`, `grok-imagine-video-1.5`.
+- Common video models: `happywan` (Alibaba Wan 4.0 GA, 2–45s native audio & 70 refs, $0.05/$0.10/$0.20 per s) & `happywan-prime`, `seedance-2.5` (4–30s, $0.120/$0.270/$0.669 per s), `seedance-2.5-flash`, `kling-4.0` ($0.157/$0.235 per s), `kling-4.0-flash` (720p, 3–20 s, $0.094 per s), `veo-3.1`, `grok-imagine-video-1.5`.
 - Use the **dotted** public names. The bare internal forms (`seedance-2-fast`, `seedance-2`) appear in `GET /api/v1/models` but the generation endpoint rejects them with "Invalid model".
 - Optional: `--aspect_ratio`, `--resolution` (480p/720p/1080p), `--duration` (seconds), `--image_url` (first-frame / reference image for image-to-video).
 
