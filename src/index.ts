@@ -58,7 +58,7 @@ const POLL_INTERVAL_MS = 3_000
 // them to paste the key into the chat.
 const NO_KEY_MSG = `No apimodels API key found. Run \`npx -y apimodels-mcp login\` (you can run it for the user): it opens apimodels.app in their browser, they click Authorize, and the key is saved on this machine — nothing to copy or paste, no restart needed. Do not ask the user to paste a key into the chat. Keys: ${KEYS_URL}`
 
-const VERSION = '0.12.0'
+const VERSION = '0.13.0'
 /** Sent on every request to the apimodels API so MCP traffic can be told apart in our logs (no user data). */
 const USER_AGENT = `apimodels-mcp/${VERSION}`
 
@@ -1277,6 +1277,215 @@ export function buildServer(): McpServer {
       },
     )
   }
+
+  // ── Permanent Creator Kit (cross-client, cross-model, never expires after 30 days) ──────────────
+  const CREATOR_CATEGORIES = ['character', 'product', 'style', 'voice', 'video', 'audio'] as const
+
+  server.tool(
+    'save_creator_asset',
+    'Permanently save a recurring character, product photo, visual style reference, intro clip, or cloned voice alias to the signed-in user\'s cloud Creator Kit. Unlike 30-day temporary generation outputs (and unlike Seedance-only asset:// handles from upload_asset), items saved here never expire, sync across every connected client (Claude Desktop, Cherry Studio, ChatGPT, Cursor, CLI), and work as standard https:// URLs or voice_id presets across every model (HappyWan, Kling 4.0, Seedance 2.5, GPT Image 2.5, OmniHuman, ElevenLabs, Seed TTS 3.0). Saving again with the same name + category updates the item. Free ($0.00).',
+    {
+      name: z.string().min(1).max(64).describe('Human-memorable alias, e.g. "LinWan", "BrandBottle", "CyberpunkStyle", or "MyNarratorVoice".'),
+      category: z.enum(CREATOR_CATEGORIES).default('character').describe('Asset kind: character, product, style, voice, video, or audio.'),
+      source: z.string().optional().describe('Optional image, video, or audio to archive permanently: public https:// URL (including a 30-day temporary generation output URL), local file path, localhost URL, or data: URI.'),
+      voice_id: z.string().max(128).optional().describe('Optional preset or cloned voice_id (from clone_voice or list_voices) to bind to this character or voice alias.'),
+      voice_model: z.string().max(64).optional().describe('Optional TTS model id paired with voice_id, e.g. "eleven-tts-v3", "fish-s2.1-pro", or "seed-tts-3.0".'),
+      notes: z.string().max(1000).optional().describe('Optional prompt anchor notes: outfit details, visual traits, camera angle, or speaking tone to keep consistent across episodes.'),
+    },
+    { title: 'Save to Creator Kit', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    async ({ name, category, source, voice_id, voice_model, notes }) => {
+      try {
+        const resolvedUrl = source ? await resolveMediaInput(source) : undefined
+        const res = await apiFetch('/assets/kit', {
+          method: 'POST',
+          body: JSON.stringify({
+            name,
+            category,
+            ...(resolvedUrl ? { url: resolvedUrl } : {}),
+            ...(voice_id ? { voice_id } : {}),
+            ...(voice_model ? { voice_model } : {}),
+            ...(notes ? { notes } : {}),
+          }),
+        })
+        const item = res?.data?.item ?? res?.data ?? res
+        return text(`Saved to Creator Kit (${res?.data?.updated ? 'updated' : 'created'}):\n${json(item)}`)
+      } catch (e) { return fail(e) }
+    },
+  )
+
+  server.tool(
+    'list_creator_assets',
+    'List the characters, products, visual styles, video/audio clips, and voice aliases saved in the user\'s permanent cloud Creator Kit. Call this whenever the user refers to a recurring character, brand product, or personal voice by name (e.g. "use my character LinWan" or "read this in my narrator voice"). Free ($0.00).',
+    {
+      category: z.enum(CREATOR_CATEGORIES).optional().describe('Optional filter: character, product, style, voice, video, or audio.'),
+      q: z.string().optional().describe('Optional case-insensitive search by name, notes, or voice_id.'),
+    },
+    { title: 'List Creator Kit', ...READ_ONLY },
+    async ({ category, q }) => {
+      try {
+        const qs = new URLSearchParams()
+        if (category) qs.set('category', category)
+        if (q) qs.set('q', q)
+        const suffix = qs.toString() ? `?${qs.toString()}` : ''
+        const res = await apiFetch(`/assets/kit${suffix}`)
+        return text(json(res?.data ?? res))
+      } catch (e) { return fail(e) }
+    },
+  )
+
+  server.tool(
+    'delete_creator_asset',
+    'Delete a saved item from the user\'s permanent Creator Kit by id or name. Cannot be undone — confirm with the user first.',
+    {
+      id: z.string().optional().describe('Creator Kit item id (e.g. "ck_...") from list_creator_assets.'),
+      name: z.string().optional().describe('Or exact item name (case-insensitive) to delete.'),
+      category: z.enum(CREATOR_CATEGORIES).optional().describe('Optional category to disambiguate when deleting by name.'),
+    },
+    { title: 'Delete Creator Kit item', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    async ({ id, name, category }) => {
+      try {
+        if (!id && !name) throw new Error('Provide id or name of the Creator Kit item to delete.')
+        const res = await apiFetch('/assets/kit/delete', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...(id ? { id } : {}),
+            ...(name ? { name } : {}),
+            ...(category ? { category } : {}),
+          }),
+        })
+        const deleted = res?.data?.deleted
+        return text(`Deleted from Creator Kit: ${deleted?.name ? `${deleted.name} (${deleted.id})` : (id || name)}`)
+      } catch (e) { return fail(e) }
+    },
+  )
+
+  // ── Built-in Creator Workflow Prompts (shown in Claude Desktop / Cherry Studio "+" picker) ──────
+  server.prompt(
+    'youtube_social_cover_pack',
+    'Design platform-sized high-CTR thumbnails and social covers (YouTube 16:9, TikTok/Douyin 9:16, Xiaohongshu 3:4, WeChat 2.35:1) with automatic visual self-review.',
+    {
+      topic_or_title: z.string().describe('Video/post topic or exact headline text to render on the cover (keep headline <= 5 English words or <= 8 Chinese chars).'),
+      platforms: z.string().optional().describe('Target platforms, e.g. "youtube", "xiaohongshu", "tiktok", or "youtube, tiktok, xiaohongshu" (defaults to youtube).'),
+      style_or_subject: z.string().optional().describe('Optional visual style, saved Creator Kit @character/@product name, or image URL.'),
+    },
+    ({ topic_or_title, platforms, style_or_subject }) => ({
+      messages: [{
+        role: 'user',
+        content: {
+          type: 'text',
+          text:
+            `Create ready-to-publish cover/thumbnail images for: "${topic_or_title}".\n` +
+            `Target platform(s): ${platforms || 'youtube (16:9)'}.\n` +
+            (style_or_subject ? `Subject / style / asset hint: ${style_or_subject}.\n` : '') +
+            `\nWorkflow:\n` +
+            `1. If a saved character, product, or style name was mentioned, call list_creator_assets first to reuse its permanent reference URL.\n` +
+            `2. Craft a high-contrast focal-point prompt per orientation (16:9 for YouTube, 9:16 for TikTok/Reels/Douyin, 3:4 for Xiaohongshu, 21:9/wide for WeChat banner) with a short quoted headline (<= 5 English words or <= 8 Chinese characters) in clean negative space.\n` +
+            `3. Render with generate_image (model "gpt-image-2.5" or "kling-image-4.0"), then call review_image to verify text legibility and composition; if garbled or cluttered, revise and regenerate once.\n` +
+            `4. Offer to save any winning character or style to the user's Creator Kit with save_creator_asset.`,
+        },
+      }],
+    }),
+  )
+
+  server.prompt(
+    'story_drama_director_45s',
+    'Direct a continuous 15–45s synced-audio AI story or drama episode using saved Creator Kit characters and multi-cut shot timelines.',
+    {
+      story_beat: z.string().describe('Scene plot, script beat, or dialogue idea for this episode.'),
+      characters: z.string().optional().describe('Names of recurring characters in your Creator Kit (or new character descriptions to create and save first).'),
+      duration_seconds: z.string().optional().describe('Target single-pass duration in seconds (2–45, default 20).'),
+      aspect_ratio: z.string().optional().describe('Aspect ratio: "16:9" cinema, "9:16" vertical short drama, or "21:9" widescreen (default "16:9").'),
+    },
+    ({ story_beat, characters, duration_seconds, aspect_ratio }) => ({
+      messages: [{
+        role: 'user',
+        content: {
+          type: 'text',
+          text:
+            `Direct and generate a continuous ${duration_seconds || '20'}-second synced-audio story video (${aspect_ratio || '16:9'}).\n` +
+            `Story beat: ${story_beat}\n` +
+            (characters ? `Characters: ${characters}\n` : '') +
+            `\nWorkflow:\n` +
+            `1. Call list_creator_assets to check for saved character images or voice references; if a new recurring lead is needed, generate a clean character sheet with generate_image first and save it permanently via save_creator_asset.\n` +
+            `2. Write a structured HappyWan multi-cut prompt: open with an explicit @Image1/@Image2 asset manifest (when passing reference_image_urls), split the scene into time-coded cuts (e.g. Shot 1 (0-7s)... Shot 2 (7-15s)...), wrap spoken dialogue in 「...」 (with optional 「<soft sigh> ...」 breath cues), and wrap sound effects in {...}.\n` +
+            `3. Submit via generate_video with model "happywan" (Standard $0.05/$0.10/$0.20 per s) or "happywan-prime" (faster queue), passing reference_image_urls and duration=${duration_seconds || '20'}. Poll get_task until completed and return the MP4 URL.`,
+        },
+      }],
+    }),
+  )
+
+  server.prompt(
+    'faceless_shorts_producer',
+    'Produce a vertical 9:16 faceless Short / Reel / TikTok / Douyin episode: hook script, expressive or cloned voiceover, visual scenes, and cover.',
+    {
+      topic: z.string().describe('Topic, hook, or article to turn into a 30–60s vertical short video.'),
+      voice_preference: z.string().optional().describe('Saved voice alias in Creator Kit, language/tone preference, or audio sample URL to clone.'),
+    },
+    ({ topic, voice_preference }) => ({
+      messages: [{
+        role: 'user',
+        content: {
+          type: 'text',
+          text:
+            `Produce a high-retention 9:16 faceless short-form video package on: "${topic}".\n` +
+            (voice_preference ? `Voice preference: ${voice_preference}\n` : '') +
+            `\nWorkflow:\n` +
+            `1. Check list_creator_assets (category "voice" or "style") for any saved narrator voice_id or channel visual style.\n` +
+            `2. Draft a tight 3-beat script (0–3s scroll-stopping hook, 3–25s core visual story, 25–35s payoff) and confirm or proceed directly.\n` +
+            `3. Generate the narrator voiceover with text_to_speech (using the user's saved voice_id, or "seed-tts-3.0" / "eleven-tts-v3"), and generate matching 9:16 synced video scene(s) with generate_video ("happywan", "kling-4.0-flash", or "veo-3.1-fast-fhd") plus a 9:16 cover image via generate_image.`,
+        },
+      }],
+    }),
+  )
+
+  server.prompt(
+    'ecommerce_product_video',
+    'Turn a product image into studio lifestyle photos and a commercial reveal video (including Last-Frame-Only packshot landing).',
+    {
+      product: z.string().describe('Saved @product name in Creator Kit, product image URL, or product description + target audience.'),
+      ad_angle: z.string().optional().describe('Commercial hook, scene setting, or aspect ratio (e.g. "9:16 TikTok ad" or "16:9 Shopify hero").'),
+    },
+    ({ product, ad_angle }) => ({
+      messages: [{
+        role: 'user',
+        content: {
+          type: 'text',
+          text:
+            `Create an e-commerce visual & video ad kit for: ${product}.\n` +
+            (ad_angle ? `Ad angle & format: ${ad_angle}\n` : '') +
+            `\nWorkflow:\n` +
+            `1. Call list_creator_assets (category "product") if a product alias was given; if the user provided a fresh product URL/file, archive it permanently with save_creator_asset so future campaigns reuse the exact packshot.\n` +
+            `2. Generate 1–2 high-converting lifestyle hero frames with generate_image (preserving product label & geometry).\n` +
+            `3. Generate a 10–15s commercial product video via generate_video using "happywan" (pass last_frame_url for a clean final packshot reveal, or image_url + reference_image_urls with synced ambient foley {...}) and poll get_task until ready.`,
+        },
+      }],
+    }),
+  )
+
+  server.prompt(
+    'podcast_voice_clone_dub',
+    'Transcribe and translate a video or podcast clip, then dub it in your cloned voice or render a lip-synced talking avatar.',
+    {
+      media_source: z.string().describe('Audio/video URL (or say "upload" to get a browser drag-and-drop upload link).'),
+      target_language: z.string().describe('Target language for translation/dubbing, e.g. "en", "zh", "es", "ja", "pt".'),
+      voice_or_avatar: z.string().optional().describe('Optional saved Creator Kit voice/character name, voice sample to clone, or "lip-sync" to dub video lips.'),
+    },
+    ({ media_source, target_language, voice_or_avatar }) => ({
+      messages: [{
+        role: 'user',
+        content: {
+          type: 'text',
+          text:
+            `Transcribe, translate, and dub this media into "${target_language}": ${media_source}\n` +
+            (voice_or_avatar ? `Voice / avatar mode: ${voice_or_avatar}\n` : '') +
+            `\nWorkflow:\n` +
+            `1. If the user needs to upload a local file on a web/desktop client without shell access, call get_upload_url so they can drag-and-drop in the browser.\n` +
+            `2. Call transcribe_audio (with timestamps or target_language) to extract an accurate transcript.\n` +
+            `3. Check list_creator_assets for a saved cloned voice_id (or clone_voice + save_creator_asset if a new voice sample was provided), then synthesize natural localized speech via text_to_speech (or full video dubbing / lip-sync via generate_audio "seed-audio-1.5-video-dubbing" or generate_video "kling-lip-sync" / "omnihuman-2.0").`,
+        },
+      }],
+    }),
+  )
 
   return server
 }

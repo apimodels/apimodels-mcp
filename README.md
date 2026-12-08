@@ -118,7 +118,11 @@ Three smaller connectors run on the same server, each with only the tools for on
 | `jev_decide` | Jev (TypeSafe System One): typed questions about a state, answered with calibrated probabilities. |
 | `upload_asset` | Register an image, video or audio file in your asset library and get an `asset://` reference to reuse a person or product across video tasks ($0.01). |
 | `list_assets` · `get_asset` · `delete_asset` | Browse, check and delete library assets. |
-| `get_upload_url` | Hosted server only: a 15-minute link to `curl -T` a local file to; returns its public URL. |
+| `save_creator_asset` · `list_creator_assets` · `delete_creator_asset` | Permanent cloud **Creator Kit**: archive recurring characters, product photos, visual styles, intro clips, and cloned `voice_id` aliases under your account so they never expire after 30 days, sync across Claude Desktop / Cherry Studio / ChatGPT / Cursor / CLI, and work across every model (`$0.00`). |
+| `get_upload_url` | Hosted server only: a 15-minute link to `curl -T` (or drag-and-drop in a browser) a local file to; returns its public URL. |
+
+Built-in MCP Prompt Templates (available in the `+` / Prompts menu in Claude Desktop, Cherry Studio, and Cursor):
+`youtube_social_cover_pack`, `story_drama_director_45s`, `faceless_shorts_producer`, `ecommerce_product_video`, and `podcast_voice_clone_dub`. See the creator guide at [apimodels.app/mcp](https://apimodels.app/mcp).
 
 Not exposed: the realtime voice model (`grok-voice-3.0`, a WebSocket session) — MCP tool calls cannot carry a live audio stream.
 

@@ -65,6 +65,9 @@ globalThis.fetch = async (input, init = {}) => {
   if (path === '/assets/list') return jsonRes({ code: 'success', data: { items: [], total: 0 } })
   if (path === '/assets/get') return jsonRes({ code: 'success', data: { id: body.id, status: 'Active' } })
   if (path === '/assets/delete') return jsonRes({ code: 'success', data: { id: body.id } })
+  if (path.startsWith('/assets/kit') && method === 'GET') return jsonRes({ code: 200, data: { total: 1, items: [{ id: 'ck_1', name: 'LinWan', category: 'character', url: 'https://r2.test/assets/creator/u1/linwan.png' }] } })
+  if (path === '/assets/kit' && method === 'POST') return jsonRes({ code: 200, data: { updated: false, item: { id: 'ck_1', name: body.name, category: body.category, url: body.url, voiceId: body.voice_id, voiceModel: body.voice_model, notes: body.notes } } })
+  if (path === '/assets/kit/delete' && method === 'POST') return jsonRes({ code: 200, data: { deleted: { id: body.id || 'ck_1', name: body.name || 'LinWan' } } })
   if (path.startsWith('/kling/voices')) return jsonRes({ code: 200, data: { voices: [{ voice_id: 'k-mine', name: 'Mine', category: 'custom' }, { voice_id: 'k-preset', name: 'Preset', category: 'preset' }], total: 2 } })
   if (path === '/audio/voices/eleven' && method === 'GET') return jsonRes({ code: 200, data: { voices: [{ voice_id: 'cv_1' }] } })
   if (path === '/audio/voices/fish' && method === 'GET') return jsonRes({ code: 200, data: { voices: [{ voice_id: 'fv_1' }], slots_used: 1 } })
@@ -98,11 +101,11 @@ async function call(name, args, apiPath) {
 
 console.log('\n— tool list —')
 const tools = (await client.listTools()).tools.map((t) => t.name).sort()
-const expected = ['chat', 'clone_voice', 'delete_asset', 'delete_voice', 'embed', 'extract_media', 'generate_audio', 'generate_image', 'generate_video', 'get_asset', 'get_balance', 'get_task', 'jev_decide', 'list_assets', 'list_models', 'list_voices', 'review_image', 'text_to_speech', 'transcribe_audio', 'upload_asset', 'write_lyrics']
-ok(`21 local tools (get_upload_url is hosted-only)`, JSON.stringify(tools) === JSON.stringify(expected), JSON.stringify(tools))
+const expected = ['chat', 'clone_voice', 'delete_asset', 'delete_creator_asset', 'delete_voice', 'embed', 'extract_media', 'generate_audio', 'generate_image', 'generate_video', 'get_asset', 'get_balance', 'get_task', 'jev_decide', 'list_assets', 'list_creator_assets', 'list_models', 'list_voices', 'review_image', 'save_creator_asset', 'text_to_speech', 'transcribe_audio', 'upload_asset', 'write_lyrics']
+ok(`24 local tools (get_upload_url is hosted-only)`, JSON.stringify(tools) === JSON.stringify(expected), JSON.stringify(tools))
 const annotations = Object.fromEntries((await client.listTools()).tools.map((t) => [t.name, t.annotations || {}]))
-ok('read-only: list_voices, list_assets, get_asset (no approval prompt in Codex)', ['list_voices', 'list_assets', 'get_asset'].every((n) => annotations[n].readOnlyHint === true))
-ok('delete_asset / delete_voice are marked destructive', ['delete_asset', 'delete_voice'].every((n) => annotations[n].destructiveHint === true && annotations[n].readOnlyHint === false))
+ok('read-only: list_voices, list_assets, list_creator_assets, get_asset (no approval prompt in Codex)', ['list_voices', 'list_assets', 'list_creator_assets', 'get_asset'].every((n) => annotations[n].readOnlyHint === true))
+ok('delete_asset / delete_creator_asset / delete_voice are marked destructive', ['delete_asset', 'delete_creator_asset', 'delete_voice'].every((n) => annotations[n].destructiveHint === true && annotations[n].readOnlyHint === false))
 
 console.log('\n— generate_image —')
 let r = await call('generate_image', {
@@ -343,6 +346,20 @@ r = await call('text_to_speech', { text: '你好', model: 'seed-tts-3.0', voice_
 ok('seed-tts-3.0: text + voice_id + speed', r.req?.body.text === '你好' && r.req?.body.voice_id === 'zh_female_x' && r.req?.body.speed === 1.1, JSON.stringify(r.req?.body))
 r = await call('text_to_speech', { text: 'hi', model: 'sparkvoice-1.0' }, '/audio/generations')
 ok('sparkvoice-1.0: text, no MiniMax default voice forced on it', r.req?.body.text === 'hi' && r.req?.body.voice_id === undefined, JSON.stringify(r.req?.body))
+
+console.log('\n— creator kit & built-in creator prompts —')
+r = await call('save_creator_asset', { name: 'LinWan', category: 'character', source: localPng, voice_id: 'cv_1', voice_model: 'eleven-tts-v3', notes: 'black trench coat' }, '/assets/kit')
+ok('save_creator_asset: uploads local file and posts name/category/url/voice_id/notes to /assets/kit', r.req?.body.name === 'LinWan' && r.req?.body.category === 'character' && r.req?.body.url === 'https://r2.test/uploads/face.png' && r.req?.body.voice_id === 'cv_1' && r.req?.body.notes === 'black trench coat', JSON.stringify(r.req?.body))
+r = await call('list_creator_assets', { category: 'character', q: 'lin' })
+ok('list_creator_assets: GET /assets/kit?category=character&q=lin', r.calls.some((c) => c.method === 'GET' && c.url.endsWith('/assets/kit?category=character&q=lin')) && /LinWan/.test(r.text), r.text)
+r = await call('delete_creator_asset', { name: 'LinWan', category: 'character' }, '/assets/kit/delete')
+ok('delete_creator_asset: POST /assets/kit/delete', r.req?.body.name === 'LinWan' && r.req?.body.category === 'character', JSON.stringify(r.req?.body))
+
+const promptList = (await client.listPrompts()).prompts.map((p) => p.name).sort()
+const expectedPrompts = ['ecommerce_product_video', 'faceless_shorts_producer', 'podcast_voice_clone_dub', 'story_drama_director_45s', 'youtube_social_cover_pack']
+ok('5 built-in creator workflow prompts registered', JSON.stringify(promptList) === JSON.stringify(expectedPrompts), JSON.stringify(promptList))
+const dramaPrompt = await client.getPrompt({ name: 'story_drama_director_45s', arguments: { story_beat: 'rainy rooftop reunion', characters: 'LinWan', duration_seconds: '30' } })
+ok('story_drama_director_45s renders prompt with HappyWan & Creator Kit instructions', /list_creator_assets/.test(dramaPrompt.messages?.[0]?.content?.text || '') && /happywan/.test(dramaPrompt.messages?.[0]?.content?.text || ''), JSON.stringify(dramaPrompt))
 
 console.log(bad ? `\n${bad} FAILED` : '\nall passed')
 process.exit(bad ? 1 : 0)
