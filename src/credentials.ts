@@ -236,9 +236,12 @@ export async function runCli(cmd: string, args: string[], baseUrl: string): Prom
       return 1
     }
     const p = credentialsPath()
-    mkdirSync(dirname(p), { recursive: true, mode: 0o700 })
-    writeFileSync(p, JSON.stringify({ api_key: key, saved_at: new Date().toISOString() }, null, 2) + '\n', { mode: 0o600 })
-    try { chmodSync(p, 0o600) } catch { /* Windows: ACLs, not modes */ }
+    // The same key again (e.g. re-running the one-click install) leaves the file as it is.
+    if (readFileKey() !== key) {
+      mkdirSync(dirname(p), { recursive: true, mode: 0o700 })
+      writeFileSync(p, JSON.stringify({ api_key: key, saved_at: new Date().toISOString() }, null, 2) + '\n', { mode: 0o600 })
+      try { chmodSync(p, 0o600) } catch { /* Windows: ACLs, not modes */ }
+    }
     say(`Logged in as ${mask(key)} — balance ${check.balance.toFixed(4)} ${check.currency}.`)
     say(`Key saved to ${p}. Codex, Claude Code and any other MCP client using apimodels-mcp will pick it up; no restart needed.`)
     return 0

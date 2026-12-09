@@ -8,6 +8,12 @@
  *   npx -y apimodels-mcp install --client cursor,vscode
  *   npx -y apimodels-mcp install --local      the local stdio server everywhere (reads local files)
  *   npx -y apimodels-mcp uninstall [--yes] [--dry-run] [--client …]
+ *   npx -y apimodels-mcp install --yes --replace --key sk_…   the website's one-click command
+ *
+ * --key (0.14.0): the key is checked against the API first (nothing is written if it is rejected),
+ * saved like `apimodels-mcp login --key` (so local servers find it), and every hosted entry gets
+ * `Authorization: Bearer <key>` (Codex: http_headers), so no client has to sign in. The key is
+ * masked (sk_…1234) in everything this command prints.
  *
  * Default is the hosted server https://api.apimodels.app/mcp: the client signs in with OAuth on
  * first use, so there is no key to store. Clients whose config file cannot hold a remote server
@@ -73,6 +79,13 @@ export const REMOTE_URL = 'https://api.apimodels.app/mcp'
 const NAME = 'apimodels'
 const LOCAL = { command: 'npx', args: ['-y', 'apimodels-mcp'] }
 const LOCAL_CMD = `${LOCAL.command} ${LOCAL.args.join(' ')}`
+
+/** Hosted entries carry the key as a static header when one was given (--key). */
+const bearer = (key: string) => `Bearer ${key}`
+const withAuth = (e: Entry, key: string | null): Entry => (key ? { ...e, headers: { Authorization: bearer(key) } } : e)
+/** No key: any headers are fine (OAuth). With a key: the header must be exactly ours. */
+const authOk = (e: Record<string, unknown>, key: string | null) =>
+  !key || (isObj(e.headers) && e.headers.Authorization === bearer(key))
 
 type Platform = 'darwin' | 'win32' | 'linux'
 type Mode = 'remote' | 'local'
@@ -167,8 +180,8 @@ interface JsonClient {
   detect(env: Env): Detection
   file(env: Env): string
   path: string[] // container of the servers map
-  entry(mode: Mode): Entry
-  matches(existing: unknown, mode: Mode): boolean
+  entry(mode: Mode, key: string | null): Entry
+  matches(existing: unknown, mode: Mode, key: string | null): boolean
   /** Extra refusal for layouts we do not know (OpenCode V1). */
   guard?(root: unknown): string | null
   newFile?(entry: Entry): unknown
@@ -212,8 +225,8 @@ const CLIENTS: Client[] = [
     detect: (env) => detect(env, { clis: ['cursor'], apps: { darwin: ['Cursor.app'], win32: [join('cursor', 'Cursor.exe')], linux: ['cursor.desktop'] }, files: [join(env.home, '.cursor', 'mcp.json')], dirs: [join(env.home, '.cursor')] }),
     file: (env) => join(env.home, '.cursor', 'mcp.json'),
     path: ['mcpServers'],
-    entry: (mode) => (mode === 'remote' ? { url: REMOTE_URL } : { ...LOCAL, args: [...LOCAL.args] }),
-    matches: (e, mode) => isObj(e) && (mode === 'remote' ? e.url === REMOTE_URL && !e.command : e.command === LOCAL.command && sameArgs(e.args)),
+    entry: (mode, key) => (mode === 'remote' ? withAuth({ url: REMOTE_URL }, key) : { ...LOCAL, args: [...LOCAL.args] }),
+    matches: (e, mode, key) => isObj(e) && (mode === 'remote' ? e.url === REMOTE_URL && !e.command && authOk(e, key) : e.command === LOCAL.command && sameArgs(e.args)),
     signIn: 'in Cursor open Customize → MCPs and click Authenticate next to apimodels',
   },
   {
@@ -221,8 +234,8 @@ const CLIENTS: Client[] = [
     detect: (env) => detect(env, { clis: ['code'], apps: { darwin: ['Visual Studio Code.app'], win32: [join('Microsoft VS Code', 'Code.exe')], linux: ['code.desktop', 'code_code.desktop'] }, files: [join(appConfigDir(env, 'Code'), 'User', 'mcp.json')], dirs: [join(appConfigDir(env, 'Code'), 'User')] }),
     file: (env) => join(appConfigDir(env, 'Code'), 'User', 'mcp.json'),
     path: ['servers'],
-    entry: (mode) => (mode === 'remote' ? { type: 'http', url: REMOTE_URL } : { type: 'stdio', ...LOCAL, args: [...LOCAL.args] }),
-    matches: (e, mode) => isObj(e) && (mode === 'remote' ? e.type === 'http' && e.url === REMOTE_URL : e.command === LOCAL.command && sameArgs(e.args)),
+    entry: (mode, key) => (mode === 'remote' ? withAuth({ type: 'http', url: REMOTE_URL }, key) : { type: 'stdio', ...LOCAL, args: [...LOCAL.args] }),
+    matches: (e, mode, key) => isObj(e) && (mode === 'remote' ? e.type === 'http' && e.url === REMOTE_URL && authOk(e, key) : e.command === LOCAL.command && sameArgs(e.args)),
     signIn: 'VS Code asks you to sign in the first time Copilot Chat starts the server',
   },
   {
@@ -230,8 +243,8 @@ const CLIENTS: Client[] = [
     detect: (env) => detect(env, { clis: ['windsurf', 'devin'], apps: { darwin: ['Windsurf.app', 'Devin.app'], win32: [join('Windsurf', 'Windsurf.exe'), join('Devin', 'Devin.exe')], linux: ['windsurf.desktop', 'devin.desktop'] }, files: [devinFile(env), join(env.home, '.codeium', 'windsurf', 'mcp_config.json')], dirs: [dirname(devinFile(env)), join(env.home, '.codeium', 'windsurf')] }),
     file: (env) => devinFile(env),
     path: ['mcpServers'],
-    entry: (mode) => (mode === 'remote' ? { url: REMOTE_URL } : { ...LOCAL, args: [...LOCAL.args] }),
-    matches: (e, mode) => isObj(e) && (mode === 'remote' ? (e.url ?? e.serverUrl) === REMOTE_URL && !e.command : e.command === LOCAL.command && sameArgs(e.args)),
+    entry: (mode, key) => (mode === 'remote' ? withAuth({ url: REMOTE_URL }, key) : { ...LOCAL, args: [...LOCAL.args] }),
+    matches: (e, mode, key) => isObj(e) && (mode === 'remote' ? (e.url ?? e.serverUrl) === REMOTE_URL && !e.command && authOk(e, key) : e.command === LOCAL.command && sameArgs(e.args)),
     signIn: 'refresh the MCP list in Cascade and sign in when asked',
   },
   {
@@ -239,8 +252,8 @@ const CLIENTS: Client[] = [
     detect: (env) => detect(env, { clis: ['gemini'], files: [join(env.home, '.gemini', 'settings.json')], dirs: [join(env.home, '.gemini')] }),
     file: (env) => join(env.home, '.gemini', 'settings.json'),
     path: ['mcpServers'],
-    entry: (mode) => (mode === 'remote' ? { httpUrl: REMOTE_URL } : { ...LOCAL, args: [...LOCAL.args] }),
-    matches: (e, mode) => isObj(e) && (mode === 'remote' ? e.httpUrl === REMOTE_URL && !e.command : e.command === LOCAL.command && sameArgs(e.args)),
+    entry: (mode, key) => (mode === 'remote' ? withAuth({ httpUrl: REMOTE_URL }, key) : { ...LOCAL, args: [...LOCAL.args] }),
+    matches: (e, mode, key) => isObj(e) && (mode === 'remote' ? e.httpUrl === REMOTE_URL && !e.command && authOk(e, key) : e.command === LOCAL.command && sameArgs(e.args)),
     signIn: 'in Gemini CLI run /mcp auth apimodels',
   },
   {
@@ -251,9 +264,9 @@ const CLIENTS: Client[] = [
       return existsSync(join(dir, 'opencode.jsonc')) ? join(dir, 'opencode.jsonc') : join(dir, 'opencode.json')
     },
     path: ['mcp', 'servers'],
-    entry: (mode) => (mode === 'remote' ? { type: 'remote', url: REMOTE_URL } : { type: 'local', command: [LOCAL.command, ...LOCAL.args] }),
-    matches: (e, mode) => isObj(e) && (mode === 'remote'
-      ? e.type === 'remote' && e.url === REMOTE_URL
+    entry: (mode, key) => (mode === 'remote' ? withAuth({ type: 'remote', url: REMOTE_URL }, key) : { type: 'local', command: [LOCAL.command, ...LOCAL.args] }),
+    matches: (e, mode, key) => isObj(e) && (mode === 'remote'
+      ? e.type === 'remote' && e.url === REMOTE_URL && authOk(e, key)
       : e.type === 'local' && Array.isArray(e.command) && e.command.join(' ') === LOCAL_CMD),
     guard: (root) => {
       const mcp = isObj(root) ? root.mcp : undefined
@@ -270,8 +283,8 @@ const CLIENTS: Client[] = [
     detect: (env) => detect(env, { apps: { darwin: ['WorkBuddy.app'], win32: [join('WorkBuddy', 'WorkBuddy.exe')] }, files: [join(env.home, '.workbuddy', 'mcp.json')], dirs: [join(env.home, '.workbuddy')] }),
     file: (env) => join(env.home, '.workbuddy', 'mcp.json'),
     path: ['mcpServers'],
-    entry: (mode) => (mode === 'remote' ? { url: REMOTE_URL } : { ...LOCAL, args: [...LOCAL.args] }),
-    matches: (e, mode) => isObj(e) && !e.disabled && (mode === 'remote' ? e.url === REMOTE_URL && !e.command : e.command === LOCAL.command && sameArgs(e.args)),
+    entry: (mode, key) => (mode === 'remote' ? withAuth({ url: REMOTE_URL }, key) : { ...LOCAL, args: [...LOCAL.args] }),
+    matches: (e, mode, key) => isObj(e) && !e.disabled && (mode === 'remote' ? e.url === REMOTE_URL && !e.command && authOk(e, key) : e.command === LOCAL.command && sameArgs(e.args)),
     signIn: 'in WorkBuddy open Plugins → MCP servers (or Connectors) and click Trust / Authorize next to apimodels',
   },
 ]
@@ -403,7 +416,7 @@ function readText(file: string): string | null {
 
 const stripBom = (t: string) => (t.charCodeAt(0) === 0xfeff ? t.slice(1) : t)
 
-function jsonState(c: JsonClient, file: string, mode: Mode): State {
+function jsonState(c: JsonClient, file: string, mode: Mode, key: string | null): State {
   const raw = readText(file)
   if (raw === null || !raw.trim()) return { status: 'absent' }
   try {
@@ -412,19 +425,19 @@ function jsonState(c: JsonClient, file: string, mode: Mode): State {
     if (g) return { status: 'blocked', reason: g }
     const hit = lookup(root, c.path, NAME)
     if (!hit.found) return { status: 'absent' }
-    return c.matches(hit.value, mode) ? { status: 'same' } : { status: 'different', existing: hit.value }
+    return c.matches(hit.value, mode, key) ? { status: 'same' } : { status: 'different', existing: hit.value }
   } catch (e) {
     return { status: 'blocked', reason: e instanceof JsoncError ? `cannot parse it: ${e.message}` : String(e) }
   }
 }
 
-function claudeState(env: Env, mode: Mode): State {
+function claudeState(env: Env, mode: Mode, key: string | null): State {
   const raw = readText(env.claudeJson)
   if (raw === null) return { status: 'absent' }
   try {
     const e = (JSON.parse(raw) as { mcpServers?: Record<string, unknown> }).mcpServers?.[NAME]
     if (e === undefined) return { status: 'absent' }
-    const ok = isObj(e) && (mode === 'remote' ? e.type === 'http' && e.url === REMOTE_URL : e.command === LOCAL.command && sameArgs(e.args))
+    const ok = isObj(e) && (mode === 'remote' ? e.type === 'http' && e.url === REMOTE_URL && authOk(e, key) : e.command === LOCAL.command && sameArgs(e.args))
     return ok ? { status: 'same' } : { status: 'different', existing: e }
   } catch {
     return { status: 'absent' } // the claude CLI owns this file; let it decide
@@ -433,36 +446,44 @@ function claudeState(env: Env, mode: Mode): State {
 
 function codexFile(env: Env) { return join(env.codexHome, 'config.toml') }
 
-function codexState(env: Env, mode: Mode): State {
+/** Codex keeps a static header as an inline table; toml-lite compares it as the raw text it wrote. */
+const codexHeaders = (key: string) => `{ "Authorization" = ${JSON.stringify(bearer(key))} }`
+
+function codexState(env: Env, mode: Mode, key: string | null): State {
   const raw = readText(codexFile(env))
   if (raw === null) return { status: 'absent' }
   const f = findCodexServer(raw, NAME)
   if (f.kind === 'none') return { status: 'absent' }
   if (f.kind === 'other') return { status: 'blocked', reason: `[mcp_servers.${NAME}] is written in a form this installer does not edit (line ${f.line})` }
   const v = f.values
-  const ok = mode === 'remote' ? v.url === REMOTE_URL && !v.command : v.command === LOCAL.command && sameArgs(v.args)
+  const ok = mode === 'remote'
+    ? v.url === REMOTE_URL && !v.command && (!key || v.http_headers === codexHeaders(key))
+    : v.command === LOCAL.command && sameArgs(v.args)
   return ok ? { status: 'same' } : { status: 'different', existing: v }
 }
 
-function targetFor(c: Client, env: Env, forceLocal: boolean): Target {
+function targetFor(c: Client, env: Env, forceLocal: boolean, key: string | null): Target {
   const mode: Mode = forceLocal && c.modes.includes('local') ? 'local' : c.modes[0]
   const detection = c.detect(env)
-  if (c.kind === 'json') return { client: c, mode, detection, where: c.file(env), state: jsonState(c, c.file(env), mode), cli: false }
+  if (c.kind === 'json') return { client: c, mode, detection, where: c.file(env), state: jsonState(c, c.file(env), mode, key), cli: false }
   if (c.kind === 'claude') {
     const cli = !!which('claude')
-    const state = claudeState(env, mode)
+    const state = claudeState(env, mode, key)
     return { client: c, mode, detection, where: cli ? `claude CLI (user scope, ${tilde(env, env.claudeJson)})` : env.claudeJson, state, cli }
   }
-  const cli = !!which('codex')
-  return { client: c, mode, detection, where: cli ? `codex CLI (${tilde(env, codexFile(env))})` : codexFile(env), state: codexState(env, mode), cli }
+  // `codex mcp add --url` cannot set a static header, so with a key we edit config.toml ourselves.
+  const cli = !!which('codex') && !(key && mode === 'remote')
+  return { client: c, mode, detection, where: cli ? `codex CLI (${tilde(env, codexFile(env))})` : codexFile(env), state: codexState(env, mode, key), cli }
 }
 
 // ─── the commands ───────────────────────────────────────────────────────────
 
-interface Opts { yes: boolean; dryRun: boolean; replace: boolean; local: boolean; login: boolean; clients: string[] | null }
+interface Opts { yes: boolean; dryRun: boolean; replace: boolean; local: boolean; login: boolean; clients: string[] | null; key: string | null }
+
+const KEY_RE = /^sk[_-][A-Za-z0-9_-]{8,}$/
 
 function parseArgs(args: string[]): Opts | string {
-  const o: Opts = { yes: false, dryRun: false, replace: false, local: false, login: true, clients: null }
+  const o: Opts = { yes: false, dryRun: false, replace: false, local: false, login: true, clients: null, key: null }
   for (let k = 0; k < args.length; k++) {
     const a = args[k]
     if (a === '--yes' || a === '-y') o.yes = true
@@ -470,6 +491,11 @@ function parseArgs(args: string[]): Opts | string {
     else if (a === '--replace') o.replace = true
     else if (a === '--local') o.local = true
     else if (a === '--no-login') o.login = false
+    else if (a === '--key' || a.startsWith('--key=')) {
+      const v = (a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[++k] ?? '').trim()
+      if (!KEY_RE.test(v)) return '--key needs an apimodels API key (sk_…)'
+      o.key = v
+    }
     else if (a === '--client' || a.startsWith('--client=')) {
       const v = a.includes('=') ? a.slice(a.indexOf('=') + 1) : args[++k]
       if (!v) return '--client needs a name'
@@ -487,7 +513,7 @@ function parseArgs(args: string[]): Opts | string {
 }
 
 const USAGE = `Usage:
-  npx -y apimodels-mcp install [--yes] [--dry-run] [--client <names>] [--local] [--replace] [--no-login]
+  npx -y apimodels-mcp install [--yes] [--dry-run] [--client <names>] [--local] [--replace] [--no-login] [--key sk_…]
   npx -y apimodels-mcp uninstall [--yes] [--dry-run] [--client <names>]
 
 Finds the MCP clients on this machine and adds apimodels to each one's config (asks first).
@@ -499,9 +525,13 @@ Finds the MCP clients on this machine and adds apimodels to each one's config (a
                  it can read files on this machine, and needs Node.js 18+ when the client starts it
   --replace      replace an existing "apimodels" entry that differs (otherwise it is kept)
   --no-login     do not open a browser to sign in at the end
+  --key          use this API key: checked first, saved on this machine, and sent as a header by
+                 every hosted entry, so no client has to sign in
 
 Hosted server: ${REMOTE_URL} (each client signs in with OAuth on first use).
 A timestamped backup is written next to every file before it changes.`
+
+const KEY_READY = 'ready, signed in with your API key (restart the app if it was already open)'
 
 const MANUAL_GUI = `ChatGPT, Claude.ai, WorkBuddy and other apps with a connector screen: you can also add a custom
   connector (WorkBuddy: 连接器 → 自定义连接器) with the URL ${REMOTE_URL} and sign in when asked.`
@@ -513,9 +543,16 @@ export async function runInstaller(cmd: 'install' | 'uninstall', argv: string[],
   const o = parsed
   const env = makeEnv()
   const uninstall = cmd === 'uninstall'
+  if (uninstall && o.key) { say('--key only applies to install.'); return 2 }
+  // Check (and save) the key before touching any client: a typo must not end up in nine config files.
+  if (o.key && !o.dryRun) {
+    const code = await runCli('login', ['--key', o.key], baseUrl)
+    if (code !== 0) { say('Nothing was changed.'); return 1 }
+    say()
+  }
 
   const wanted = o.clients ? CLIENTS.filter((c) => o.clients!.includes(c.id)) : CLIENTS
-  const all = wanted.map((c) => targetFor(c, env, o.local))
+  const all = wanted.map((c) => targetFor(c, env, o.local, o.key))
   // Named with --client: configure it whatever we detect. Otherwise only clients with a strong signal.
   const targets = all.filter((t) => o.clients || t.detection.strong)
   const leftovers = all.filter((t) => !targets.includes(t) && t.detection.weak)
@@ -532,7 +569,7 @@ export async function runInstaller(cmd: 'install' | 'uninstall', argv: string[],
       const status = t.state.status === 'same' ? (uninstall ? 'has apimodels' : 'already set up')
         : t.state.status === 'different' ? 'has a different "apimodels" entry'
           : t.state.status === 'blocked' ? 'cannot edit automatically'
-            : uninstall ? 'no apimodels entry' : `will add (${t.mode === 'remote' ? 'hosted, OAuth' : 'local, npx'})`
+            : uninstall ? 'no apimodels entry' : `will add (${t.mode === 'remote' ? (o.key ? 'hosted, API key' : 'hosted, OAuth') : 'local, npx'})`
       say(`  ${t.client.name.padEnd(26)}${status.padEnd(34)}${tilde(env, t.where)}`)
     }
   }
@@ -589,9 +626,10 @@ export async function runInstaller(cmd: 'install' | 'uninstall', argv: string[],
       const r = c.kind === 'json' ? applyJson(c, t, env, o, uninstall, backups)
         : c.kind === 'claude' ? applyClaude(t, env, o, uninstall, replacing, backups)
           : applyCodex(t, env, o, uninstall, replacing, backups)
-      results.push({ t, result: r, next: uninstall || o.dryRun ? undefined : c.signIn })
+      // With a key there is nothing to sign in to: the header (or the saved key) is the credential.
+      results.push({ t, result: r, next: uninstall || o.dryRun ? undefined : o.key ? KEY_READY : c.signIn })
       if (!uninstall && !o.dryRun && t.mode === 'local') needLogin = true
-      if (!uninstall && !o.dryRun && c.kind === 'codex' && t.mode === 'remote' && t.cli) codexLogin = true
+      if (!uninstall && !o.dryRun && c.kind === 'codex' && t.mode === 'remote' && t.cli && !o.key) codexLogin = true
     } catch (e) {
       failed = true
       results.push({ t, result: `failed: ${e instanceof Error ? e.message : String(e)}`, next: manualSteps(t, env, uninstall) })
@@ -603,8 +641,8 @@ export async function runInstaller(cmd: 'install' | 'uninstall', argv: string[],
     say()
     say(o.dryRun ? 'Would do:' : 'Result:')
     for (const r of results) {
-      say(`  ${r.t.client.name}: ${r.result}`)
-      if (r.next) say(`    next: ${r.next}`)
+      say(redact(`  ${r.t.client.name}: ${r.result}`))
+      if (r.next) say(redact(`    next: ${r.next}`))
     }
   }
   if (backups.length) {
@@ -647,7 +685,7 @@ function applyJson(c: JsonClient, t: Target, env: Env, o: Opts, uninstall: boole
   const raw = readText(file)
   const bom = raw !== null && raw.charCodeAt(0) === 0xfeff
   const before = raw === null ? null : stripBom(raw)
-  const entry = c.entry(t.mode)
+  const entry = c.entry(t.mode, o.key)
   let after: string
   let expected: unknown
   if (uninstall) {
@@ -693,13 +731,13 @@ function nest(path: string[], entry: Entry): unknown {
 
 function applyClaude(t: Target, env: Env, o: Opts, uninstall: boolean, replacing: boolean, backups: string[]): string {
   const add = t.mode === 'remote'
-    ? ['mcp', 'add', '--transport', 'http', '--scope', 'user', NAME, REMOTE_URL]
+    ? ['mcp', 'add', '--transport', 'http', '--scope', 'user', ...(o.key ? ['--header', `Authorization: ${bearer(o.key)}`] : []), NAME, REMOTE_URL]
     : ['mcp', 'add', '--scope', 'user', NAME, '--', LOCAL.command, ...LOCAL.args]
   const remove = ['mcp', 'remove', NAME, '--scope', 'user']
   const steps = uninstall ? [remove] : replacing ? [remove, add] : [add]
   if (o.dryRun) {
     say('Claude Code:')
-    for (const s of steps) say(`    $ claude ${s.join(' ')}`)
+    for (const s of steps) say(redact(`    $ claude ${s.join(' ')}`))
     say()
     return `would be ${uninstall ? 'removed' : replacing ? 'replaced' : 'added'}`
   }
@@ -707,16 +745,18 @@ function applyClaude(t: Target, env: Env, o: Opts, uninstall: boolean, replacing
   if (b) backups.push(b)
   for (const s of steps) {
     const r = run('claude', s)
-    if (!r.ok) throw new Error(`claude ${s.join(' ')} failed${r.out ? `: ${r.out}` : ''}`)
+    if (!r.ok) throw new Error(redact(`claude ${s.join(' ')} failed${r.out ? `: ${r.out}` : ''}`))
   }
-  const now = claudeState(env, t.mode).status
+  const now = claudeState(env, t.mode, o.key).status
   if (uninstall ? now !== 'absent' : now !== 'same') throw new Error(`the claude CLI reported success but ${tilde(env, env.claudeJson)} does not show the change`)
-  return `${uninstall ? 'removed' : replacing ? 'replaced' : 'added'} with \`claude ${steps[steps.length - 1].join(' ')}\``
+  return redact(`${uninstall ? 'removed' : replacing ? 'replaced' : 'added'} with \`claude ${steps[steps.length - 1].join(' ')}\``)
 }
 
 function applyCodex(t: Target, env: Env, o: Opts, uninstall: boolean, replacing: boolean, backups: string[]): string {
   const file = codexFile(env)
-  const entry: CodexEntry = t.mode === 'remote' ? { url: REMOTE_URL } : { command: LOCAL.command, args: LOCAL.args }
+  const entry: CodexEntry = t.mode === 'remote'
+    ? { url: REMOTE_URL, ...(o.key ? { httpHeaders: codexHeaders(o.key) } : {}) }
+    : { command: LOCAL.command, args: LOCAL.args }
   if (t.cli) {
     const add = t.mode === 'remote' ? ['mcp', 'add', NAME, '--url', REMOTE_URL] : ['mcp', 'add', NAME, '--', LOCAL.command, ...LOCAL.args]
     const remove = ['mcp', 'remove', NAME]
@@ -733,7 +773,7 @@ function applyCodex(t: Target, env: Env, o: Opts, uninstall: boolean, replacing:
       const r = run('codex', s)
       if (!r.ok) throw new Error(`codex ${s.join(' ')} failed${r.out ? `: ${r.out}` : ''}`)
     }
-    const now = codexState(env, t.mode).status
+    const now = codexState(env, t.mode, o.key).status
     if (uninstall ? now !== 'absent' : now !== 'same') throw new Error(`the codex CLI reported success but ${tilde(env, file)} does not show the change`)
     return `${uninstall ? 'removed' : replacing ? 'replaced' : 'added'} with \`codex ${steps[steps.length - 1].join(' ')}\``
   }
@@ -754,7 +794,9 @@ function applyCodex(t: Target, env: Env, o: Opts, uninstall: boolean, replacing:
     after = appendCodexServer(base, NAME, entry)
   }
   const check = findCodexServer(after, NAME)
-  const ok = uninstall ? check.kind === 'none' : check.kind === 'table' && (t.mode === 'remote' ? check.values.url === REMOTE_URL : check.values.command === LOCAL.command)
+  const ok = uninstall ? check.kind === 'none' : check.kind === 'table' && (t.mode === 'remote'
+    ? check.values.url === REMOTE_URL && (!o.key || check.values.http_headers === codexHeaders(o.key))
+    : check.values.command === LOCAL.command)
   if (!ok) throw new Error(`the edited ${tilde(env, file)} would not read back as intended; left unchanged`)
   const verb = uninstall ? 'removed' : replacing ? 'replaced' : before === null ? 'added (new file)' : 'added'
   if (o.dryRun) { say('Codex:'); say(diff(before, after, tilde(env, file))); say(); return `would be ${verb}` }
@@ -776,5 +818,5 @@ function manualSteps(t: Target, env: Env, uninstall: boolean): string {
       : `add to ${tilde(env, codexFile(env))}:  [mcp_servers.apimodels]  ${t.mode === 'remote' ? `url = "${REMOTE_URL}"` : `command = "npx"  args = ["-y", "apimodels-mcp"]`}`
   }
   const where = `${tilde(env, t.where)} → ${[...c.path, NAME].join(' → ')}`
-  return uninstall ? `delete ${where}` : `edit by hand: ${where} = ${JSON.stringify(c.entry(t.mode))}`
+  return uninstall ? `delete ${where}` : `edit by hand: ${where} = ${show(c.entry(t.mode, null))}`
 }

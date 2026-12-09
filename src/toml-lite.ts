@@ -113,7 +113,8 @@ function bracketDelta(s: string): number {
   return (bare.match(/[[{]/g)?.length ?? 0) - (bare.match(/[\]}]/g)?.length ?? 0)
 }
 
-export interface CodexEntry { url?: string; command?: string; args?: string[] }
+/** httpHeaders is written verbatim as an inline table (the caller builds it, e.g. { "Authorization" = "Bearer …" }). */
+export interface CodexEntry { url?: string; command?: string; args?: string[]; httpHeaders?: string }
 
 const tomlString = (s: string) => JSON.stringify(s) // a JSON string is a valid TOML basic string
 
@@ -127,6 +128,7 @@ export function appendCodexServer(text: string, name: string, entry: CodexEntry)
   if (entry.url) out += `url = ${tomlString(entry.url)}${eol}`
   if (entry.command) out += `command = ${tomlString(entry.command)}${eol}`
   if (entry.args) out += `args = [${entry.args.map(tomlString).join(', ')}]${eol}`
+  if (entry.httpHeaders) out += `http_headers = ${entry.httpHeaders}${eol}`
   return out
 }
 

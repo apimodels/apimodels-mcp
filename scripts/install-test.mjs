@@ -17,7 +17,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, realpathSync, chmodSync, statSync } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
 import { join, dirname, resolve, relative } from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawnSync, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -60,9 +60,13 @@ if (tool === 'claude') {
   if (a[0] === 'mcp' && a[1] === 'add') {
     const dd = a.indexOf('--')
     const head = a.slice(2, dd < 0 ? a.length : dd)
-    const pos = head.filter((x, k) => !x.startsWith('--') && !['--transport', '--scope'].includes(head[k - 1]))
+    const pos = head.filter((x, k) => !x.startsWith('--') && !['--transport', '--scope', '--header'].includes(head[k - 1]))
     const name = pos[0]
-    const entry = head.includes('--transport') ? { type: head[head.indexOf('--transport') + 1], url: pos[1] } : { type: 'stdio', command: a[dd + 1], args: a.slice(dd + 2), env: {} }
+    const headers = {}
+    head.forEach((x, k) => { if (head[k - 1] === '--header') { const c = x.indexOf(':'); headers[x.slice(0, c).trim()] = x.slice(c + 1).trim() } })
+    const entry = head.includes('--transport')
+      ? { type: head[head.indexOf('--transport') + 1], url: pos[1], ...(Object.keys(headers).length ? { headers } : {}) }
+      : { type: 'stdio', command: a[dd + 1], args: a.slice(dd + 2), env: {} }
     j.mcpServers ??= {}
     if (j.mcpServers[name]) { console.error('MCP server ' + name + ' already exists in user config'); process.exit(1) }
     j.mcpServers[name] = entry
@@ -414,6 +418,71 @@ ok('Claude Code: claude mcp add --scope user apimodels -- npx -y apimodels-mcp',
 ok('no saved key + --no-login → tells you to run apimodels-mcp login', r.out.includes('npx -y apimodels-mcp login'), r.out)
 r = cli(Lo, ['install', '--yes', '--no-login', '--client', 'cursor'])
 ok('hosted install afterwards keeps the local entry (it differs) unless --replace', jsonc(read(P.cursor(Lo))).mcpServers.apimodels.command === 'npx' && r.out.includes('kept the existing'), r.out)
+
+section('--key: checked first, saved on the machine, sent as a header everywhere')
+{
+  // A stand-in API in its own process (spawnSync below blocks this one): /v1/balance accepts one key.
+  const GOOD = 'sk_good_test_key_0123456789'
+  const portFile = join(root, 'api.port')
+  const api = spawn(process.execPath, ['-e', `
+    const http = require('node:http'), fs = require('node:fs')
+    const s = http.createServer((req, res) => {
+      const ok = req.url === '/v1/balance' && req.headers.authorization === 'Bearer ${GOOD}'
+      res.writeHead(ok ? 200 : 401, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(ok ? { data: { balance: 5, currency: 'USD' } } : { msg: 'Invalid API key' }))
+    })
+    s.listen(0, '127.0.0.1', () => fs.writeFileSync(${JSON.stringify(portFile)}, String(s.address().port)))
+  `], { stdio: 'ignore' })
+  process.on('exit', () => api.kill())
+  const nap = new Int32Array(new SharedArrayBuffer(4))
+  for (let k = 0; k < 200 && !existsSync(portFile); k++) Atomics.wait(nap, 0, 0, 25)
+  const apiEnv = { APIMODELS_BASE_URL: `http://127.0.0.1:${readFileSync(portFile, 'utf8')}/v1` }
+  const AUTH = `Bearer ${GOOD}`
+  const hdr = (e) => e?.headers?.Authorization
+
+  const Kh = newHome('key')
+  seedAll(Kh, { creds: false })
+  const before = snapshot(Kh)
+  r = cli(Kh, ['install', '--yes', '--key', 'sk_wrong_key_9876543210'], { env: apiEnv })
+  ok('a rejected key: exit 1, says so', r.code === 1 && r.out.includes('rejected') && r.out.includes('Nothing was changed'), r.out)
+  ok('a rejected key: no file changed, no client CLI run', sameSnap(snapshot(Kh), before) && shimLog(Kh).length === 0, changedKeys(snapshot(Kh), before))
+
+  r = cli(Kh, ['install', '--yes', '--replace', '--key', GOOD], { env: apiEnv })
+  ok('exit 0', r.code === 0, r.out)
+  ok('the full key never appears in the output', !r.out.includes(GOOD), r.out)
+  ok('key saved like `login --key`', JSON.parse(read(join(Kh, '.apimodels', 'credentials.json'))).api_key === GOOD)
+  ok('Cursor: {url, headers.Authorization}', hdr(jsonc(read(P.cursor(Kh))).mcpServers.apimodels) === AUTH && read(P.cursor(Kh)).includes('// work account'), read(P.cursor(Kh)))
+  ok('VS Code: {type:http, url, headers}', (() => { const e = jsonc(read(P.vscode(Kh))).servers.apimodels; return e.type === 'http' && e.url === URL && hdr(e) === AUTH })(), read(P.vscode(Kh)))
+  ok('Windsurf / Devin: header', hdr(jsonc(read(P.devin(Kh))).mcpServers.apimodels) === AUTH, read(P.devin(Kh)))
+  ok('Gemini CLI: {httpUrl, headers}', (() => { const e = jsonc(read(P.gemini(Kh))).mcpServers.apimodels; return e.httpUrl === URL && hdr(e) === AUTH })(), read(P.gemini(Kh)))
+  ok('OpenCode: {type:remote, url, headers}', hdr(jsonc(read(P.opencode(Kh))).mcp.servers.apimodels) === AUTH, read(P.opencode(Kh)))
+  ok('Claude Desktop: still the local stdio entry, no key inside', JSON.stringify(jsonc(read(P.desktop(Kh))).mcpServers.apimodels) === JSON.stringify({ command: 'npx', args: ['-y', 'apimodels-mcp'] }), read(P.desktop(Kh)))
+  const kl = shimLog(Kh)
+  ok('Claude Code: claude mcp add … --header "Authorization: Bearer <key>"', kl.some((l) => l[0] === 'claude' && l.includes('--header') && l.includes(`Authorization: ${AUTH}`)), JSON.stringify(kl))
+  ok('Claude Code: ~/.claude.json entry has the header', hdr(JSON.parse(read(P.claudeJson(Kh))).mcpServers.apimodels) === AUTH, read(P.claudeJson(Kh)))
+  ok('Codex: the CLI is not used (it cannot set a static header)', !kl.some((l) => l[0] === 'codex'), JSON.stringify(kl))
+  ok('Codex: config.toml gets http_headers, the rest kept', (() => { const t = read(P.codex(Kh)); return t.startsWith(SEED.codex) && t.includes(`http_headers = { "Authorization" = "${AUTH}" }`) })(), read(P.codex(Kh)))
+  ok('nobody is told to sign in', !/Authenticate|mcp login|mcp auth|apimodels-mcp login/.test(r.out.split('Result:')[1] ?? ''), r.out)
+
+  const afterKey = snapshot(Kh)
+  r = cli(Kh, ['install', '--yes', '--replace', '--key', GOOD], { env: apiEnv })
+  ok('same key again: every client "already set up", nothing changed', r.code === 0 && (r.out.match(/already set up, unchanged/g) ?? []).length === 8 && sameSnap(snapshot(Kh), afterKey), r.out)
+  r = cli(Kh, ['install', '--yes', '--no-login'], { env: apiEnv })
+  ok('a later run without --key accepts the keyed entries as set up', r.code === 0 && (r.out.match(/already set up, unchanged/g) ?? []).length === 8, r.out)
+
+  // An OAuth-only entry from an earlier install is upgraded by the one-click command (--replace).
+  const Ku = newHome('key-upgrade')
+  put(P.cursor(Ku), CURSOR_AFTER)
+  r = cli(Ku, ['install', '--yes', '--client', 'cursor', '--key', GOOD], { env: apiEnv })
+  ok('without --replace an OAuth entry is kept', r.code === 0 && read(P.cursor(Ku)) === CURSOR_AFTER && r.out.includes('kept the existing'), r.out)
+  r = cli(Ku, ['install', '--yes', '--replace', '--client', 'cursor', '--key', GOOD], { env: apiEnv })
+  ok('with --replace it gains the header, comments kept', hdr(jsonc(read(P.cursor(Ku))).mcpServers.apimodels) === AUTH && read(P.cursor(Ku)).includes('// servers I use every day'), read(P.cursor(Ku)))
+
+  r = cli(Ku, ['install', '--key', 'not-a-key'])
+  ok('a malformed --key is refused before anything else', r.code === 2 && r.out.includes('--key needs an apimodels API key'), r.out)
+  r = cli(Ku, ['uninstall', '--key', GOOD])
+  ok('--key with uninstall is refused', r.code === 2, r.out)
+}
 
 console.log(bad ? `\n${bad} FAILED` : '\ninstall tests: all passed')
 process.exit(bad ? 1 : 0)

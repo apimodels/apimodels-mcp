@@ -91,7 +91,27 @@ const MUTATIONS = [
   {
     id: 'claude-wrong-scope',
     what: 'claude mcp add with --scope local instead of user',
-    edits: [['install.js', "['mcp', 'add', '--transport', 'http', '--scope', 'user', NAME, REMOTE_URL]", "['mcp', 'add', '--transport', 'http', '--scope', 'local', NAME, REMOTE_URL]"]],
+    edits: [['install.js', "['mcp', 'add', '--transport', 'http', '--scope', 'user', ...", "['mcp', 'add', '--transport', 'http', '--scope', 'local', ..."]],
+  },
+  {
+    id: 'key-header-dropped',
+    what: '--key: hosted entries are written without the Authorization header',
+    edits: [['install.js', '(key ? { ...e, headers: { Authorization: bearer(key) } } : e)', 'e']],
+  },
+  {
+    id: 'key-header-not-compared',
+    what: '--key: an entry with another key (or none) counts as already set up',
+    edits: [['install.js', 'const authOk = (e, key) => !key ||', 'const authOk = (e, key) => true ||']],
+  },
+  {
+    id: 'key-not-checked',
+    what: '--key: the key is not checked before the clients are changed',
+    edits: [['install.js', "const code = await runCli('login', ['--key', o.key], baseUrl);", 'const code = 0;']],
+  },
+  {
+    id: 'key-codex-via-cli',
+    what: '--key: Codex still goes through `codex mcp add --url`, which drops the header',
+    edits: [['install.js', "!!which('codex') && !(key && mode === 'remote')", "!!which('codex')"]],
   },
   {
     id: 'toml-remove-keeps-blank',
