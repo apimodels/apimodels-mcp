@@ -56,9 +56,9 @@
  *  - OpenCode: ~/.config/opencode/opencode.json(c) → mcp.servers.<name> = { "type": "remote",
  *    "url" } ("V2 does not place server names directly under mcp"); OAuth on by default.
  *    https://opencode.ai/docs/mcp-servers/  https://opencode.ai/docs/config/
- *  - WorkBuddy: no documented config file (Tencent's guide only describes the 自定义连接器
- *    button), so only manual steps are printed.
- *    https://cloud.tencent.com/document/product/1831/134525
+ *  - WorkBuddy: ~/.workbuddy/mcp.json → mcpServers, remote = { "url" }, OAuth 2.1 supported
+ *    (verified against WorkBuddy 5.12.3 UserMcpProvider on 2026-12-09).
+ *    https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide
  */
 import { copyFileSync, chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, accessSync, constants } from 'node:fs'
 import { homedir } from 'node:os'
@@ -265,6 +265,15 @@ const CLIENTS: Client[] = [
     newFile: (entry) => ({ $schema: 'https://opencode.ai/config.json', mcp: { servers: { [NAME]: entry } } }),
     signIn: 'run opencode mcp auth apimodels (or /mcps in OpenCode)',
   },
+  {
+    kind: 'json', id: 'workbuddy', name: 'WorkBuddy', modes: ['remote', 'local'],
+    detect: (env) => detect(env, { apps: { darwin: ['WorkBuddy.app'], win32: [join('WorkBuddy', 'WorkBuddy.exe')] }, files: [join(env.home, '.workbuddy', 'mcp.json')], dirs: [join(env.home, '.workbuddy')] }),
+    file: (env) => join(env.home, '.workbuddy', 'mcp.json'),
+    path: ['mcpServers'],
+    entry: (mode) => (mode === 'remote' ? { url: REMOTE_URL } : { ...LOCAL, args: [...LOCAL.args] }),
+    matches: (e, mode) => isObj(e) && !e.disabled && (mode === 'remote' ? e.url === REMOTE_URL && !e.command : e.command === LOCAL.command && sameArgs(e.args)),
+    signIn: 'in WorkBuddy open Plugins → MCP servers (or Connectors) and click Trust / Authorize next to apimodels',
+  },
 ]
 
 function devinFile(env: Env): string {
@@ -467,8 +476,7 @@ function parseArgs(args: string[]): Opts | string {
       const ids: string[] = []
       for (const raw of v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) {
         const id = ALIASES[raw] ?? raw
-        if (id === 'workbuddy') { ids.push(id); continue }
-        if (!CLIENT_IDS.includes(id)) return `Unknown client "${raw}". Known: ${[...CLIENT_IDS, 'workbuddy'].join(', ')}`
+        if (!CLIENT_IDS.includes(id)) return `Unknown client "${raw}". Known: ${CLIENT_IDS.join(', ')}`
         ids.push(id)
       }
       o.clients = [...(o.clients ?? []), ...ids]
@@ -485,7 +493,7 @@ const USAGE = `Usage:
 Finds the MCP clients on this machine and adds apimodels to each one's config (asks first).
   --yes          do it for every client found, without asking
   --dry-run      print the exact changes and write nothing
-  --client       only these, comma-separated: ${[...CLIENT_IDS, 'workbuddy'].join(', ')}
+  --client       only these, comma-separated: ${CLIENT_IDS.join(', ')}
                  (a named client is configured even if it does not look installed)
   --local        use the local server (npx -y apimodels-mcp) everywhere instead of the hosted one;
                  it can read files on this machine, and needs Node.js 18+ when the client starts it
@@ -495,8 +503,8 @@ Finds the MCP clients on this machine and adds apimodels to each one's config (a
 Hosted server: ${REMOTE_URL} (each client signs in with OAuth on first use).
 A timestamped backup is written next to every file before it changes.`
 
-const MANUAL_GUI = `WorkBuddy, ChatGPT, Claude.ai and other apps with a connector screen: add a custom connector
-  (WorkBuddy: 连接器 → 自定义连接器) with the URL ${REMOTE_URL} and sign in when asked.`
+const MANUAL_GUI = `ChatGPT, Claude.ai, WorkBuddy and other apps with a connector screen: you can also add a custom
+  connector (WorkBuddy: 连接器 → 自定义连接器) with the URL ${REMOTE_URL} and sign in when asked.`
 
 export async function runInstaller(cmd: 'install' | 'uninstall', argv: string[], baseUrl: string): Promise<number> {
   const parsed = parseArgs(argv)
@@ -517,7 +525,7 @@ export async function runInstaller(cmd: 'install' | 'uninstall', argv: string[],
   if (o.dryRun) say('Dry run: nothing will be written.')
   say()
   if (!targets.length) {
-    say(o.clients?.includes('workbuddy') ? '' : 'No MCP clients found on this machine.')
+    say('No MCP clients found on this machine.')
   } else {
     say(o.clients ? 'Clients:' : `Found ${targets.length} MCP client${targets.length > 1 ? 's' : ''}:`)
     for (const t of targets) {
@@ -627,7 +635,7 @@ export async function runInstaller(cmd: 'install' | 'uninstall', argv: string[],
     say('\nThe key saved by `apimodels-mcp login` is still on this machine; `npx -y apimodels-mcp logout` removes it.')
   }
 
-  if (!uninstall && (!o.clients || o.clients.includes('workbuddy'))) { say(); say(MANUAL_GUI) }
+  if (!uninstall && !o.clients) { say(); say(MANUAL_GUI) }
   if (o.dryRun) { say(); say('Dry run: nothing was written.') }
   return failed ? 1 : 0
 }
