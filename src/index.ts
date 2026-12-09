@@ -58,7 +58,7 @@ const POLL_INTERVAL_MS = 3_000
 // them to paste the key into the chat.
 const NO_KEY_MSG = `No apimodels API key found. Run \`npx -y apimodels-mcp login\` (you can run it for the user): it opens apimodels.app in their browser, they click Authorize, and the key is saved on this machine — nothing to copy or paste, no restart needed. Do not ask the user to paste a key into the chat. Keys: ${KEYS_URL}`
 
-const VERSION = '0.13.1'
+const VERSION = '0.14.0'
 /** Sent on every request to the apimodels API so MCP traffic can be told apart in our logs (no user data). */
 const USER_AGENT = `apimodels-mcp/${VERSION}`
 
