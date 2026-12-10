@@ -297,3 +297,16 @@ You can browse all 22 tool schemas, check the live endpoint health and quality s
 ## License
 
 MIT
+
+
+## Kling 25-Model Suite & Companion Open-Source Video Pipelines
+
+In addition to calling `generate_video` (`kling-4.0`, `kling-4.0-flash`, `kling-3.0-motion-control`, `kling-lip-sync`, `kling-avatar`) directly through **Creator MCP Studio (`https://api.apimodels.app/mcp`)** with permanent `Creator Kit` character & voice memory, APIMODELS maintains turnkey integrations for high-throughput batch pipelines:
+
+- **[kling-4-0-studio-benchmarks](https://github.com/apimodels/kling-4-0-studio-benchmarks)** — [Interactive Pay-As-You-Go vs Subscription Expiry Calculator](https://apimodels.github.io/kling-4-0-studio-benchmarks/) & [25-Model Pricing Hub](https://apimodels.app/access/kling-api-pricing)
+- **[openwebui-kling-video](https://github.com/apimodels/openwebui-kling-video)** — Self-hosted Open WebUI team video studio ([guide](https://apimodels.app/blog/open-webui-kling-4-0-video-generation-setup))
+- **[moneyprinterturbo-kling](https://github.com/apimodels/moneyprinterturbo-kling)** — Generative 9:16 Kling 4.0 Flash Shorts B-roll ([guide](https://apimodels.app/blog/moneyprinterturbo-kling-ai-faceless-shorts-pipeline))
+- **[toonflow-kling-provider](https://github.com/apimodels/toonflow-kling-provider)** — 60-episode AI short-drama storyboard provider ([guide](https://apimodels.app/blog/ai-short-drama-kling-4-0-toonflow-storyboard-guide))
+- **[remotion-kling-starter](https://github.com/apimodels/remotion-kling-starter)** — Vercel AI SDK v7 `generateVideo` + Remotion React UGC ads & `npx skills add apimodels/remotion-kling-starter` ([guide](https://apimodels.app/blog/vercel-ai-sdk-remotion-kling-4-0-video-pipeline))
+- **[activepieces-piece-kling](https://github.com/apimodels/activepieces-piece-kling)** — Shopify & Airtable product video automation ([guide](https://apimodels.app/blog/automate-shopify-product-videos-kling-activepieces-dify))
+- **[SillyTavern-Kling-Avatar](https://github.com/apimodels/SillyTavern-Kling-Avatar)** — 1-click talking video avatar extension ([guide](https://apimodels.app/blog/sillytavern-talking-video-avatar-kling-extension-guide))
