@@ -2,18 +2,18 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.stimQQ/apimodels-mcp",
   "title": "apimodels",
-  "description": "HappyWan (Wan 4.0 45s), Seedance 2.5, Kling 4.0, image, speech, music, OCR and chat models via hosted OAuth or npx.",
+  "description": "Nano Banana 3, HappyWan (Wan 4.0), Seedance 2.5, Kling 4.0, image, speech, OCR & chat via OAuth/npx",
   "repository": {
     "url": "https://github.com/stimQQ/apimodels-mcp",
     "source": "github"
   },
   "websiteUrl": "https://apimodels.app",
-  "version": "0.12.0",
+  "version": "0.14.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "apimodels-mcp",
-      "version": "0.12.0",
+      "version": "0.14.0",
       "transport": {
         "type": "stdio"
       },
