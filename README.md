@@ -121,8 +121,21 @@ Three smaller connectors run on the same server, each with only the tools for on
 | `save_creator_asset` · `list_creator_assets` · `delete_creator_asset` | Permanent cloud **Creator Kit**: archive recurring characters, product photos, visual styles, intro clips, and cloned `voice_id` aliases under your account so they never expire after 30 days, sync across Claude Desktop / Cherry Studio / ChatGPT / Cursor / CLI, and work across every model (`$0.00`). |
 | `get_upload_url` | Hosted server only: a 15-minute link to `curl -T` (or drag-and-drop in a browser) a local file to; returns its public URL. |
 
-Built-in MCP Prompt Templates (available in the `+` / Prompts menu in Claude Desktop, Cherry Studio, and Cursor):
-`youtube_social_cover_pack`, `story_drama_director_45s`, `faceless_shorts_producer`, `ecommerce_product_video`, and `podcast_voice_clone_dub`. See the creator guide at [apimodels.app/mcp](https://apimodels.app/mcp).
+Built-in MCP Prompt Templates & Storyboard Workflows (available in the `+` / Prompts menu or one-click copy at [apimodels.app/mcp](https://apimodels.app/mcp)):
+`youtube_social_cover_pack`, `story_drama_director_45s`, `faceless_shorts_producer`, `ecommerce_product_video`, `podcast_voice_clone_dub`, and `character_sheet_to_kling_series` (Nano Banana 3 `$0.02` 3-view character turnaround + 4-layer RGBA poster → 30s Kling 4.0 episode).
+
+Creator MCP Studio is localized in **7 native SSR languages**: [English](https://apimodels.app/mcp) · [简体中文](https://apimodels.app/zh/mcp) · [Español](https://apimodels.app/es/mcp) · [Português](https://apimodels.app/pt/mcp) · [Русский](https://apimodels.app/ru/mcp) · [日本語](https://apimodels.app/ja/mcp) · [한국어](https://apimodels.app/ko/mcp).
+
+### Why Creator MCP Studio vs Stateless 7-Day Ephemeral MCP Wrappers
+
+| Dimension | APIMODELS Creator MCP Studio (`https://api.apimodels.app/mcp`) | Stateless 7-Day Ephemeral MCP Wrappers (e.g. SnapGen MCP) |
+|---|---|---|
+| **Character, Voice & Output Persistence** | **Permanent `$0` Cloud Creator Asset Kit** (`save_creator_asset` / `list_creator_assets`) + **30-day CDN retention** on every render | **Stateless single-shot links expiring in 7 days**; recurring characters and voice IDs are lost between chat sessions |
+| **Output Cleanliness & Watermarks** | **100% enterprise watermark-free masters** out of the box (Veo 3.1 from `$0.08/clip`, Gemini Omni 1.2 Flash `$0.10/s`, Grok Video 1.5 Lite `$0.01/s`, Nano Banana 3 `$0.02`) | Consumer pool leaks (`✦` watermarks) or separate paid `/remove-logo` post-processing |
+| **Parameter Fidelity & Multi-Channel Failover** | Strict aspect-ratio (`9:16` / `16:9` / `21:9`), `negative_prompt`, and `seed` enforcement + automatic failover (`$0.00` on failed tasks) | Silent fallback to `16:9`, dropped `negative_prompt` / `seed`, single-point queue failures |
+| **Unified Balance Across Web + MCP + API** | One **non-expiring `$10` pay-as-you-go balance** shared across Web Playgrounds (`/models`), MCP, and `/v1` REST API | Monthly web passes often block API/MCP access and reset unused credits every 30 days |
+
+Full benchmark & 5-minute migration guide: [APIMODELS vs SnapGen / GeminiGen](https://apimodels.app/snapgen-alternative) · [7-Language AI Video API Pricing & Reliability Leaderboard](https://apimodels.app/compare/ai-video-api-pricing).
 
 Not exposed: the realtime voice model (`grok-voice-3.0`, a WebSocket session) — MCP tool calls cannot carry a live audio stream.
 
@@ -257,7 +270,7 @@ Everything the tools call is documented on apimodels.app:
 - Video: [HappyWan (Alibaba Wan 4.0) 2–45s API](https://apimodels.app/docs/happywan) (`happywan` Standard **10% off official `$0.045/$0.09/$0.18 per s` until Dec 14, 00:00 UTC** [regular GA `$0.05/$0.10/$0.20 per s`] & `happywan-prime` 10% off from `$0.07344/s`, up to 70 omni-reference assets, 1080P video edit & extend, plus [HappyWan prompting guide](https://apimodels.app/happywan-guide)), [Seedance 2.5 API](https://apimodels.app/docs/seedance-2-5) (480p/720p/1080p, up to 50 refs, plus [Seedance 2.5 Lite](https://apimodels.app/docs/seedance-2-5-lite) $2.50 flat 15s/30s 720p), [Kling 4.0 and Kling 4.0 Flash API](https://apimodels.app/docs/kling-4-0) (`kling-4.0`: $0.157/$0.235 per s start-middle-end keyframes & `@subject`; `kling-4.0-flash`: 720p, 3–20 s, $0.094/s), [Grok Imagine Video 1.5 & 1.5 Lite API](https://apimodels.app/docs/grok-imagine-video) ($0.01–$0.08/s synced audio, 50–71% below SpaceXSI list), [Google Veo API](https://apimodels.app/docs/google-veo) ($0.08/clip), [MiniMax H3 API](https://apimodels.app/docs/minimax-h3), [FlashVSR video upscaling](https://apimodels.app/docs/flashvsr), and [HappyWan vs Seedance 2.5 benchmark](https://apimodels.app/happywan-vs-seedance-2-5)
 - Chat and speech: [LLM API (GPT, Claude, Gemini, DeepSeek, GLM, Qwen)](https://apimodels.app/docs/llm), [Claude Sonnet 5.5](https://apimodels.app/models/claude-sonnet-5-5), [audio and text-to-speech](https://apimodels.app/docs/audio), [Nemotron 3.5 Transcribe (speech to text)](https://apimodels.app/docs/nemotron-3-5-transcribe)
 - Other ways in: [Claude Code setup](https://apimodels.app/docs/claude-code), [chat clients](https://apimodels.app/docs/clients), [Agent Skills](https://apimodels.app/docs/skills), [free calculators and tools](https://apimodels.app/tools)
-- Prompt libraries with example outputs: [HappyWan (Wan 4.0) 184-clip prompts](https://apimodels.app/happywan-prompts), [GPT Image 2.5 prompts](https://apimodels.app/gpt-image-2-5-prompts), [GPT Image 2 prompts](https://apimodels.app/gpt-image-2-prompts), [Seedance 2.5 prompts](https://apimodels.app/seedance-2-5-prompts), [MiniMax H3 prompts](https://apimodels.app/minimax-h3-prompts)
+- Prompt libraries with example outputs: [Nano Banana 3 32-prompt & RGBA layer library](https://apimodels.app/nano-banana-3-prompts) ([MIT open dataset](https://github.com/apimodels/nano-banana-3-prompts)), [HappyWan (Wan 4.0) 184-clip prompts](https://apimodels.app/happywan-prompts), [GPT Image 2.5 prompts](https://apimodels.app/gpt-image-2-5-prompts), [GPT Image 2 prompts](https://apimodels.app/gpt-image-2-prompts), [Seedance 2.5 prompts](https://apimodels.app/seedance-2-5-prompts), [MiniMax H3 prompts](https://apimodels.app/minimax-h3-prompts)
 
 ## Configuration
 
