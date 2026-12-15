@@ -35,7 +35,7 @@ export interface ServeDeps {
   buildServer: () => McpServer
   /** Single-purpose connectors at /mcp/<profile> (profiles.ts). */
   buildProfile: (p: Profile) => McpServer
-  requestKey: AsyncLocalStorage<{ key: string }>
+  requestKey: AsyncLocalStorage<{ key: string; ua?: string }>
   apiBaseUrl: string
   uploadBytes: (buf: Buffer, filename: string, contentType: string) => Promise<string>
   guessMime: (name: string) => string
@@ -167,7 +167,7 @@ export async function serve(deps: ServeDeps, port: number): Promise<void> {
         res.on('close', () => { transport.close().catch(() => {}); mcp.close().catch(() => {}) })
         for (const [k, v] of Object.entries(CORS)) res.setHeader(k, v)
         await mcp.connect(transport)
-        await deps.requestKey.run({ key: token }, () => transport.handleRequest(req, res, body))
+        await deps.requestKey.run({ key: token, ua: String(req.headers['user-agent'] || '') }, () => transport.handleRequest(req, res, body))
         return
       }
 

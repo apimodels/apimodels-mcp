@@ -37,7 +37,7 @@ import { homedir } from 'node:os'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { makeUploadToken, UPLOAD_TTL_MS } from './upload-token.js'
 import { resolveKey, runCli, silentBrowserLogin, CLI_COMMANDS, KEYS_URL } from './credentials.js'
-import { buildProfileServer, type Profile, type ProfileHelpers } from './profiles.js'
+import { buildProfileServer, balanceText, type Profile, type ProfileHelpers } from './profiles.js'
 
 const BASE_URL = (process.env.APIMODELS_BASE_URL || 'https://api.apimodels.app/v1').replace(/\/$/, '')
 /** Longest a single tool call may wait. Claude Code's stdio idle limit is 30 min; stay well under it. */
@@ -68,9 +68,49 @@ const USER_AGENT = `apimodels-mcp/${VERSION}`
  * as that user. In hosted mode there is no fallback to a key on this machine, files and
  * private URLs are refused, and waits are capped (runtime.waitCap).
  */
-export const requestKey = new AsyncLocalStorage<{ key: string }>()
+export const requestKey = new AsyncLocalStorage<{ key: string; ua?: string }>()
 export const runtime = { remote: false, waitCap: MAX_WAIT_S }
-const REMOTE_WAIT_CAP_S = 50
+// MCP_REMOTE_WAIT_SECONDS / MCP_PROGRESS_EVERY_MS only exist for scripts/wait-progress-test.mjs.
+const REMOTE_WAIT_CAP_S = Number(process.env.MCP_REMOTE_WAIT_SECONDS) || 50
+
+/**
+ * Long waits on the hosted server (2026-12-15). A hosted call returns after 50 s because some clients
+ * abort tool calls at 60 s (Codex) and then the agent never learns the task id. Nano Banana 3 takes
+ * ~47 s at the median, so about half of the image calls came back "still running" and, in two cases of
+ * three, the agent ended its turn instead of calling get_task — users saw "MCP images are slow".
+ * A client that sends a progressToken gets a progress notification every 10 s while we wait (MCP lets
+ * clients reset their timeout on progress, and the bytes keep proxies from timing out). Clients whose
+ * User-Agent matches MCP_LONG_WAIT_UA (and that sent a token) are then waited on for up to
+ * MCP_LONG_WAIT_SECONDS (default 150) per call. Empty MCP_LONG_WAIT_UA = nobody: turn it on per client
+ * only after checking that client really keeps the call open (the [wait] log line below says who sends tokens).
+ */
+const LONG_WAIT_UA = process.env.MCP_LONG_WAIT_UA ? new RegExp(process.env.MCP_LONG_WAIT_UA, 'i') : null
+const LONG_WAIT_S = Math.min(MAX_WAIT_S, Number(process.env.MCP_LONG_WAIT_SECONDS) || 150)
+const PROGRESS_EVERY_MS = Number(process.env.MCP_PROGRESS_EVERY_MS) || 10_000
+
+/** The current tool call's progress token and notifier, set for every tool by the wrapper below. */
+type ProgressNotifier = (n: { method: 'notifications/progress'; params: { progressToken: string | number; progress: number; message?: string } }) => Promise<void>
+const callCtx = new AsyncLocalStorage<{ progressToken?: string | number; send?: ProgressNotifier }>()
+{
+  // Every server.tool(...) callback (index.ts and profiles.ts) runs inside callCtx with what the SDK
+  // passes as its last argument (RequestHandlerExtra: _meta.progressToken, sendNotification).
+  const proto = McpServer.prototype as unknown as { tool: (...a: unknown[]) => unknown; __apimodelsWrapped?: boolean }
+  if (!proto.__apimodelsWrapped) {
+    const orig = proto.tool
+    proto.tool = function (this: unknown, ...args: unknown[]) {
+      const i = args.length - 1
+      const cb = args[i]
+      if (typeof cb === 'function') {
+        args[i] = (...a: unknown[]) => {
+          const extra = a[a.length - 1] as { _meta?: { progressToken?: string | number }; sendNotification?: ProgressNotifier } | undefined
+          return callCtx.run({ progressToken: extra?._meta?.progressToken, send: extra?.sendNotification }, () => (cb as (...x: unknown[]) => unknown)(...a))
+        }
+      }
+      return orig.apply(this, args)
+    }
+    proto.__apimodelsWrapped = true
+  }
+}
 const REMOTE_FILE_MSG = 'This is the hosted apimodels MCP server, so it cannot read files or private URLs on the user\'s machine. Call get_upload_url, upload the file with the curl command it returns, then pass the URL it prints.'
 
 function requireKey(): string {
@@ -406,7 +446,31 @@ function kindOf(modelType: unknown, fallback: Kind): Kind {
  * waitS = 0 checks once and returns.
  */
 async function pollTask(kind: Kind, taskId: string, waitS: number): Promise<TaskState> {
-  const deadline = Date.now() + Math.min(waitS, runtime.waitCap) * 1000
+  const ctx = callCtx.getStore()
+  const ua = requestKey.getStore()?.ua ?? ''
+  const send = ctx?.send
+  const token = ctx?.progressToken
+  const hasProgress = token !== undefined && token !== null && !!send
+  // wait_seconds below the default means the agent asked for a quick check: respect it
+  const long = runtime.remote && hasProgress && waitS >= Math.min(30, runtime.waitCap) && !!LONG_WAIT_UA?.test(ua)
+  const started = Date.now()
+  const deadline = started + (long ? LONG_WAIT_S : Math.min(waitS, runtime.waitCap)) * 1000
+  let lastProgress = 0
+  const beat = async () => {
+    if (!hasProgress || Date.now() - lastProgress < PROGRESS_EVERY_MS) return
+    lastProgress = Date.now()
+    const s = Math.round((Date.now() - started) / 1000)
+    await send!({ method: 'notifications/progress', params: { progressToken: token!, progress: s, message: `${KIND_LABEL[kind]} still generating (${s}s)` } }).catch(() => {})
+  }
+  const st = await pollLoop(kind, taskId, deadline, beat)
+  if (runtime.remote) {
+    // One line per wait, no user data: which clients send progress tokens, and how waits end.
+    console.error(`[wait] ${kind} ua=${ua.split(/[\/\s(]/)[0].slice(0, 30) || '-'} progress=${hasProgress ? 1 : 0} long=${long ? 1 : 0} waited=${Math.round((Date.now() - started) / 1000)}s -> ${st.state}`)
+  }
+  return st
+}
+
+async function pollLoop(kind: Kind, taskId: string, deadline: number, beat: () => Promise<void>): Promise<TaskState> {
   for (;;) {
     const polled = await apiFetch(`/${kind}/generations?task_id=${encodeURIComponent(taskId)}`)
     const d = polled?.data ?? {}
@@ -445,6 +509,7 @@ async function pollTask(kind: Kind, taskId: string, waitS: number): Promise<Task
       const created = typeof d.createTime === 'number' ? d.createTime : Date.now()
       return { state: 'running', elapsedS: Math.max(0, Math.round((Date.now() - created) / 1000)), kind: k }
     }
+    await beat()
     await sleep(Math.min(POLL_INTERVAL_MS, remaining))
   }
 }
@@ -455,7 +520,7 @@ function runningText(taskId: string, s: Extract<TaskState, { state: 'running' }>
   return [
     `STILL RUNNING — ${KIND_LABEL[s.kind]} task ${taskId}, ${s.elapsedS}s elapsed.`,
     `Typical ${KIND_LABEL[s.kind]} generation: median ${t.p50}s, 9 in 10 finish within ${t.p90}s.`,
-    `Next: call get_task with task_id "${taskId}" (it waits up to wait_seconds, default ${DEFAULT_WAIT_S}). Do NOT submit the job again — this task keeps running, is billed once when it completes, and its result stays retrievable for 30 days.`,
+    `Next: call get_task with task_id "${taskId}" RIGHT NOW, in this same turn — do not reply to the user first, do not tell them to wait or check back later; the result usually arrives within one more call (get_task waits up to wait_seconds, default ${DEFAULT_WAIT_S}). Keep calling get_task until it completes or fails. Do NOT submit the job again — this task keeps running, is billed once when it completes, and its result stays retrievable for 30 days.`,
   ].join('\n')
 }
 
@@ -594,15 +659,13 @@ export function buildServer(): McpServer {
 
   server.tool(
     'get_balance',
-    'Show the apimodels account balance (USD) for the configured API key. Check it before submitting a batch of generations, and tell the user if the balance looks too low for what they asked for.',
+    'Show the apimodels account balance (USD) and the spending limit (quota) of the configured API key, if one is set. Check it before submitting a batch of generations, and tell the user if it looks too low for what they asked for. Use it for any question about balance, credits, quota, spending limit, remaining funds or how much is left (余额 / 额度 / 剩余额度 / 还剩多少钱 / 充值). Free.',
     {},
     { title: 'Get balance', ...READ_ONLY },
     async () => {
       try {
         const j = await apiFetch('/balance')
-        const d = j?.data ?? j
-        const n = (v: unknown) => Number(v ?? 0).toFixed(4)
-        return text(`Balance: ${n(d?.balance)} ${d?.currency ?? 'USD'} available (total ${n(d?.total)}, held for running tasks ${n(d?.frozen)}). Top up: https://apimodels.app/console/credits`)
+        return text(balanceText(j?.data ?? j, 'https://apimodels.app/console/credits'))
       } catch (e) { return fail(e) }
     },
   )
