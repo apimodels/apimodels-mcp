@@ -11,6 +11,8 @@ RUN pnpm install --frozen-lockfile && pnpm build && pnpm prune --prod --ignore-s
 FROM node:22-slim
 WORKDIR /app
 ENV NODE_ENV=production
+# ffmpeg: analyze_video (GPT-6.3 Astra video understanding) reads frames and audio from the video itself.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist

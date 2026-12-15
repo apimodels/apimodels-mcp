@@ -101,8 +101,8 @@ async function call(name, args, apiPath) {
 
 console.log('\n— tool list —')
 const tools = (await client.listTools()).tools.map((t) => t.name).sort()
-const expected = ['chat', 'clone_voice', 'delete_asset', 'delete_creator_asset', 'delete_voice', 'embed', 'extract_media', 'generate_audio', 'generate_image', 'generate_video', 'get_asset', 'get_balance', 'get_task', 'jev_decide', 'list_assets', 'list_creator_assets', 'list_models', 'list_voices', 'review_image', 'save_creator_asset', 'text_to_speech', 'transcribe_audio', 'upload_asset', 'write_lyrics']
-ok(`24 local tools (get_upload_url is hosted-only)`, JSON.stringify(tools) === JSON.stringify(expected), JSON.stringify(tools))
+const expected = ['analyze_video', 'chat', 'clone_voice', 'delete_asset', 'delete_creator_asset', 'delete_voice', 'embed', 'extract_media', 'generate_audio', 'generate_image', 'generate_video', 'get_asset', 'get_balance', 'get_task', 'jev_decide', 'list_assets', 'list_creator_assets', 'list_models', 'list_voices', 'review_image', 'save_creator_asset', 'text_to_speech', 'transcribe_audio', 'upload_asset', 'write_lyrics']
+ok(`25 local tools (get_upload_url is hosted-only)`, JSON.stringify(tools) === JSON.stringify(expected), JSON.stringify(tools))
 const annotations = Object.fromEntries((await client.listTools()).tools.map((t) => [t.name, t.annotations || {}]))
 ok('read-only: list_voices, list_assets, list_creator_assets, get_asset (no approval prompt in Codex)', ['list_voices', 'list_assets', 'list_creator_assets', 'get_asset'].every((n) => annotations[n].readOnlyHint === true))
 ok('delete_asset / delete_creator_asset / delete_voice are marked destructive', ['delete_asset', 'delete_creator_asset', 'delete_voice'].every((n) => annotations[n].destructiveHint === true && annotations[n].readOnlyHint === false))
