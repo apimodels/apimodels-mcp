@@ -84,18 +84,35 @@ function statusText(jobId: string, s: TaskState, what: string): string {
   return ''
 }
 
+/**
+ * The text of every get_balance tool (2026-12-15): account balance, plus this key's spending limit
+ * ("quota") when the user set one in the console — GET /v1/balance returns key_limit + spendable then.
+ */
+export function balanceText(d: any, topUp: string): string {
+  const usd = (v: unknown) => `$${Number(v ?? 0).toFixed(4)}`
+  const lines = [`Account balance: ${usd(d?.balance)} available (${usd(d?.frozen)} held for running jobs).`]
+  const k = d?.key_limit
+  if (k && typeof k === 'object') {
+    const since = typeof k.since === 'string' ? k.since.slice(0, 10) : ''
+    lines.push(`This API key has a spending limit (quota): ${usd(k.used)} used of ${usd(k.limit)}${since ? ` since ${since}` : ''}, ${usd(k.remaining)} left.`)
+    lines.push(`This key can spend ${usd(d?.spendable)} right now (the lower of the two). Change the limit at https://apimodels.app/console/api-keys`)
+  } else {
+    lines.push('This API key has no spending limit of its own; it can use the whole balance.')
+  }
+  lines.push(`Top up: ${topUp}`)
+  return lines.join('\n')
+}
+
 function balanceTool(server: McpServer, h: ProfileHelpers) {
   server.tool(
     'get_balance',
-    'Returns the prepaid USD balance of the signed-in apimodels.app account: the amount available now, and the amount held for jobs that are still running. Free.',
+    'Returns the prepaid USD balance of the signed-in apimodels.app account (available now, and held for jobs still running) and the spending limit of this API key, if one is set. Use it for any question about balance, credits, quota, spending limit, remaining funds or how much is left (余额 / 额度 / 剩余额度 / 还剩多少钱 / 充值). Free.',
     {},
     { title: 'Get balance', ...READ_ONLY },
     async () => {
       try {
         const j = await h.apiFetch('/balance')
-        const d = j?.data ?? j
-        const n = (v: unknown) => Number(v ?? 0).toFixed(4)
-        return text(`Balance: ${n(d?.balance)} ${d?.currency ?? 'USD'} available, ${n(d?.frozen)} held for running jobs. Top up at ${topUpUrl(h.profile)}`)
+        return text(balanceText(j?.data ?? j, topUpUrl(h.profile)))
       } catch (e) { return fail(e, h.profile) }
     },
   )
