@@ -9,6 +9,12 @@ COPY src ./src
 RUN pnpm install --frozen-lockfile && pnpm build && pnpm prune --prod --ignore-scripts
 
 FROM node:22-slim
+LABEL org.opencontainers.image.title="APIMODELS Creator MCP Server" \
+      org.opencontainers.image.description="Official Creator MCP Server for APIMODELS (https://apimodels.app): Kling 4.5, HappyWan, Seedance 2.5, Nano Banana 3 & 190+ AI models" \
+      org.opencontainers.image.url="https://apimodels.app" \
+      org.opencontainers.image.documentation="https://apimodels.app/mcp" \
+      org.opencontainers.image.source="https://github.com/apimodels/apimodels-mcp" \
+      org.opencontainers.image.licenses="MIT"
 WORKDIR /app
 ENV NODE_ENV=production
 # ffmpeg: analyze_video (GPT-6.3 Astra video understanding) reads frames and audio from the video itself.
