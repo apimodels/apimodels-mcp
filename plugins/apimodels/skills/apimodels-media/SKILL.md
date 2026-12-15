@@ -57,7 +57,7 @@ The tools come from a small local server that runs on Node.js. If none of them a
 **Video** (`generate_video`)
 - `seedance-2.0-fast` — the tool's default; good motion and prompt following, quick turnaround.
 - `seedance-2.5`, `seedance-2.0` — higher quality, slower.
-- `veo-3.1-fast-fhd` — Google Veo 3.1 Fast at 1080p, the lowest-priced flat-rate option.
+- `veo-3.1-lite` — Google Veo 3.1 Lite: a flat-priced 8-second clip with audio ($0.08 from one first frame at 720p; otherwise $0.12 at 720p, $0.16 at 1080p).
 - `gemini-omni-video-lite` — short clips, fast.
 - `kling-v2-6`, `kling-v3-omni`, `kling-4.0` — Kling. `kling-4.0-flash` — Kling 4.0's lighter tier: 720p only, 3–20 s, with sound, $0.094 per second, same fields as `kling-4.0`.
 - `minimax-h3` — MiniMax Hailuo H3, takes several reference images; `minimax-h3-lite` — up to 768p at a lower price.

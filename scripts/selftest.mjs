@@ -234,7 +234,7 @@ for (const m of ['seedance-2.0', 'seedance-2.0-mini', 'seedance-2.5', 'seedance-
   const fb = await ff(m)
   ok(`${m}: first frame as first_frame_url`, fb.first_frame_url === 'https://cdn.test/a.png' && fb.images === undefined && fb.image === undefined, JSON.stringify(fb))
 }
-for (const m of ['omnihuman-2.0', 'kling-avatar', 'minimax-h3', 'grok-imagine-video-1.5', 'veo-3.1-fast-fhd', 'ltx-2.3', 'gemini-omni-flash']) {
+for (const m of ['omnihuman-2.0', 'kling-avatar', 'minimax-h3', 'grok-imagine-video-1.5', 'veo-3.1-lite', 'ltx-2.3', 'gemini-omni-flash']) {
   const fb = await ff(m)
   ok(`${m}: still images[] (that route reads images[0])`, JSON.stringify(fb.images) === '["https://cdn.test/a.png"]' && fb.first_frame_url === undefined, JSON.stringify(fb))
 }
