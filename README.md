@@ -84,6 +84,14 @@ The same tools run at **`https://api.apimodels.app/mcp`** (Streamable HTTP). Not
 - **Cline** — `cline mcp install apimodels --transport http https://api.apimodels.app/mcp`, or in VS Code add `{"type": "streamableHttp", "url": "https://api.apimodels.app/mcp"}` under `mcpServers.apimodels` in `cline_mcp_settings.json` and authorize. Step-by-step guide for agents: [llms-install.md](llms-install.md).
 - **ChatGPT, Claude.ai, Cursor and other clients that take a remote MCP URL** — add it as a custom connector with this URL and sign in when asked.
 
+### Generate Kling 4.5 (`Kling 4.5 Preview`) Videos Directly Inside ChatGPT, Claude & Cursor
+
+Once `https://api.apimodels.app/mcp` is connected, you can generate 3–45s native-audio **Kling 4.5** (`kling-4.5` / permanent alias `kling-4.5-preview`) videos in chat using your shared APIMODELS prepaid balance (`$10` minimum top-up, no subscription, `$0.00` on failed jobs):
+
+1. **Draft first at `$0.065/s` (480p Sample Mode):** *"Use APIMODELS `kling-4.5` at `480p` for `15` seconds (`16:9`) to create a product commercial from `https://.../product.png`. Show me the 480p MP4 link and `task_id` first, and ask before upgrading to 1080p."* (`3s` smoke test = `$0.195`; `15s` draft = `$0.975`).
+2. **Approve 1080p promotion (`$0.25/s`):** Reply *"Upgrade that `task_id` to 1080p"* — the assistant passes `draft_task_id` (valid 14 days) to render the frame-locked 1080p master (`15s` 3-draft-pick-1 costs `$6.675` vs `$11.25` all-1080p, saving **40.7%**).
+3. **Full docs & templates:** [Kling 4.5 Playground & Cost Calculator](https://apimodels.app/models/kling-4.5) · [Kling 4.5 API & Webhook Docs](https://apimodels.app/docs/kling-4-5) · [ChatGPT MCP, n8n & ComfyUI Guide](https://apimodels.app/blog/kling-4-5-chatgpt-mcp-n8n-comfyui-workflow) · [553 Verified Kling 4.5 Prompts](https://apimodels.app/kling-4-5-prompts).
+
 Differences from the local server: the hosted one cannot read files on your machine — the agent calls `get_upload_url`, uploads the file with `curl -T` and passes the returned URL instead (local paths are refused with that hint) — and each call waits at most 50 seconds before handing back a task id for `get_task`. Signed in with a plain API key instead? Send it as `Authorization: Bearer sk_…`.
 
 ### Single-purpose connectors
