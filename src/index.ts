@@ -38,6 +38,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { makeUploadToken, UPLOAD_TTL_MS } from './upload-token.js'
 import { resolveKey, runCli, silentBrowserLogin, CLI_COMMANDS, KEYS_URL } from './credentials.js'
 import { buildProfileServer, balanceText, type Profile, type ProfileHelpers } from './profiles.js'
+import { analyzeVideo, VIDEO_MODELS } from './video-understanding.js'
 
 const BASE_URL = (process.env.APIMODELS_BASE_URL || 'https://api.apimodels.app/v1').replace(/\/$/, '')
 /** Longest a single tool call may wait. Claude Code's stdio idle limit is 30 min; stay well under it. */
@@ -397,6 +398,15 @@ const TYPICAL_S: Record<Kind, { p50: number; p90: number }> = {
  * that answer is a finished result, so it is returned as completed instead of failing. response_format "url"
  * keeps that answer small (no base64 of the image).
  */
+/** A progress notification for the current tool call, if the client asked for them (progressToken). */
+let progressCounter = 0
+async function notifyProgress(message: string): Promise<void> {
+  const ctx = callCtx.getStore()
+  if (ctx?.progressToken === undefined || ctx.progressToken === null || !ctx.send) return
+  progressCounter += 1
+  await ctx.send({ method: 'notifications/progress', params: { progressToken: ctx.progressToken, progress: progressCounter, message } }).catch(() => {})
+}
+
 async function submitAndWait(kind: Kind, body: Record<string, unknown>, waitS: number): Promise<{ taskId: string; state: TaskState }> {
   const payload = kind === 'images' ? { ...body, async: true, response_format: 'url' } : body
   const created = await apiFetch(`/${kind}/generations`, { method: 'POST', body: JSON.stringify(payload) })
@@ -699,10 +709,10 @@ export function buildServer(): McpServer {
 
   server.tool(
     'chat',
-    'Chat / text completion with any LLM on apimodels.app (GPT-6.3 Astra, GPT-6.1, Claude, Gemini, GLM, DeepSeek, Qwen, MiniMax, Grok, …), optionally about one image. Also the two vision tools on the same endpoint: unlimited-ocr-2 (document OCR: an image or a PDF in, Markdown out, $0.001 per page) and unlimited-svg (an image in, editable SVG code out, $0.01 per image) — pass the file in image_url, no prompt needed. Returns the assistant reply text.',
+    'Chat / text completion with any LLM on apimodels.app (GPT-6.3 Astra, GPT-6.1, Claude, Gemini, GLM, DeepSeek, Qwen, MiniMax, Grok, …), optionally about one image. Also the two vision tools on the same endpoint: unlimited-ocr-2 (document OCR: an image or a PDF in, Markdown out, $0.001 per page) and unlimited-svg (an image in, editable SVG code out, $0.01 per image) — pass the file in image_url, no prompt needed. Returns the assistant reply text. To ask about a VIDEO (what happens, what is said, timings), use analyze_video instead.',
     {
       prompt: z.string().optional().describe('The user message / prompt. Required, except with unlimited-ocr-2 / unlimited-svg where the file alone is enough.'),
-      model: z.string().default('gpt-6.1-sol').describe('Model id, e.g. gpt-6.1-sol, gpt-6.2-sol, gpt-6.3-astra (OpenAI GPT-6.3 Astra, 1.05M context, $4 / $20 per 1M tokens), gpt-6.2-astra, gpt-6-sol, claude-opus-5-5, claude-fable-5-2, claude-sonnet-5-5 (Claude Sonnet 5.5, fast and strong at coding and agent work, $1.20 / $6 per 1M tokens), claude-sonnet-5, gemini-3-pro-preview, gemini-4-carbon, gemini-4-argon, qwen4-max, deepseek-v4-pro, minimax-m4 ($0.80 / $3.10 per 1M tokens), grok-4.7, glm-5.4. Vision tools: unlimited-ocr-2 (OCR, image or PDF), unlimited-svg (image to SVG). Call list_models for the full list.'),
+      model: z.string().default('gpt-6.1-sol').describe('Model id, e.g. gpt-6.1-sol, gpt-6.2-sol, gpt-6.3-astra (OpenAI GPT-6.3 Astra, 1.05M context, $4 / $20 per 1M tokens), gpt-6.2-astra, gpt-6-sol, claude-opus-5-5, claude-fable-5-2, claude-sonnet-5-5 (Claude Sonnet 5.5, fast and strong at coding and agent work, $1.20 / $6 per 1M tokens), claude-sonnet-5, gemini-3-pro-preview, gemini-4-carbon, gemini-4-neon, qwen4-max, deepseek-v4-pro, minimax-m4 ($0.80 / $3.10 per 1M tokens), grok-4.7, glm-5.4. Vision tools: unlimited-ocr-2 (OCR, image or PDF), unlimited-svg (image to SVG). Call list_models for the full list.'),
       image_url: z.string().optional().describe('Optional single image for the model to look at — and the input of unlimited-ocr-2 (an image or a PDF, up to 20 pages per call) and unlimited-svg (PNG / JPEG / WebP). Accepts a public https:// URL, a LOCAL FILE PATH, a localhost URL or a data: URI; local images are uploaded for you, local PDFs (up to 20 MB) are sent inline.'),
       pages: z.string().optional().describe('unlimited-ocr-2 with a PDF: which pages to read, e.g. "1-3" or "2,5". Default: the first 20.'),
       system: z.string().optional().describe('Optional system prompt.'),
@@ -725,6 +735,28 @@ export function buildServer(): McpServer {
         })
         const reply = res?.choices?.[0]?.message?.content
         return text(typeof reply === 'string' ? reply : JSON.stringify(res))
+      } catch (e) { return fail(e) }
+    },
+  )
+  server.tool(
+    'analyze_video',
+    'Watch a video and answer questions about it — what happens and when, what is said, on-screen text, sound — with GPT-6.3 Astra video understanding (frames and audio together, with timestamps). Pass a public https:// video URL' + (runtime.remote ? ' (for a file on the user\'s machine, call get_upload_url first and pass the URL it prints)' : ' or a LOCAL FILE PATH') + '. Up to 200 MB. Usually takes 15–60 s; long videos take longer. Billed as normal GPT-6.3 Astra tokens ($4 / $20 per 1M): the frames the model chooses to look at count as image input, typically about $0.01 for a short clip and a few cents for a minute of video. Returns the answer text.',
+    {
+      video_url: z.string().describe('The video: a public https:// URL' + (runtime.remote ? '.' : ', or a local file path (mp4, mov, webm, mkv …).')),
+      prompt: z.string().describe('What to find out about the video, e.g. "Summarize what happens with timestamps", "Transcribe what the speaker says", "Is the product logo visible, and when?"'),
+      model: z.enum(VIDEO_MODELS as [string, ...string[]]).default('gpt-6.3-astra').describe('Video-capable model. Only gpt-6.3-astra for now.'),
+      reasoning_effort: z.enum(['low', 'medium', 'high', 'xhigh']).optional().describe('How much the model thinks before answering. low is fastest; default is the model default.'),
+      max_output_tokens: z.number().int().min(200).max(32000).optional().describe('Upper bound for the answer length in tokens (default 4000).'),
+    },
+    { title: 'Analyze video', ...BILLABLE },
+    async ({ video_url, prompt, model, reasoning_effort, max_output_tokens }) => {
+      try {
+        const r = await analyzeVideo({
+          source: video_url, prompt, model, reasoningEffort: reasoning_effort, maxOutputTokens: max_output_tokens,
+          remote: runtime.remote, apiFetch, onProgress: notifyProgress,
+        })
+        const tail = `\n\n(${model} watched a ${r.meta.duration_seconds}s video in ${r.reads} read${r.reads === 1 ? '' : 's'}, ${r.seconds}s; ${r.inputTokens} input + ${r.outputTokens} output tokens.)`
+        return text((r.text || '(the model returned no text)') + tail)
       } catch (e) { return fail(e) }
     },
   )
