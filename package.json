@@ -39,8 +39,8 @@
     "test:mutations": "node scripts/install-mutations.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.12.0",
-    "zod": "^3.23.8"
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -50,7 +50,7 @@
     "node": ">=18"
   },
   "optionalDependencies": {
-    "sharp": "^0.34.0"
+    "sharp": "^0.35.6"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
