@@ -60,10 +60,17 @@ if (tool === 'claude') {
   if (a[0] === 'mcp' && a[1] === 'add') {
     const dd = a.indexOf('--')
     const head = a.slice(2, dd < 0 ? a.length : dd)
-    const pos = head.filter((x, k) => !x.startsWith('--') && !['--transport', '--scope', '--header'].includes(head[k - 1]))
+    // like the real CLI: --header takes every argument up to the next option
+    const pos = [], headers = {}
+    let opt = null
+    for (const x of head) {
+      if (x.startsWith('--')) { opt = x; continue }
+      if (opt === '--header') { const c = x.indexOf(':'); if (c > 0) headers[x.slice(0, c).trim()] = x.slice(c + 1).trim() }
+      else if (opt) opt = null
+      else pos.push(x)
+    }
     const name = pos[0]
-    const headers = {}
-    head.forEach((x, k) => { if (head[k - 1] === '--header') { const c = x.indexOf(':'); headers[x.slice(0, c).trim()] = x.slice(c + 1).trim() } })
+    if (!name) { console.error("error: missing required argument 'name'"); process.exit(1) }
     const entry = head.includes('--transport')
       ? { type: head[head.indexOf('--transport') + 1], url: pos[1], ...(Object.keys(headers).length ? { headers } : {}) }
       : { type: 'stdio', command: a[dd + 1], args: a.slice(dd + 2), env: {} }

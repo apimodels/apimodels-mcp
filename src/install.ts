@@ -730,8 +730,9 @@ function nest(path: string[], entry: Entry): unknown {
 }
 
 function applyClaude(t: Target, env: Env, o: Opts, uninstall: boolean, replacing: boolean, backups: string[]): string {
+  // --header goes last: it takes every argument after it, so a name / URL placed behind it goes missing.
   const add = t.mode === 'remote'
-    ? ['mcp', 'add', '--transport', 'http', '--scope', 'user', ...(o.key ? ['--header', `Authorization: ${bearer(o.key)}`] : []), NAME, REMOTE_URL]
+    ? ['mcp', 'add', '--transport', 'http', '--scope', 'user', NAME, REMOTE_URL, ...(o.key ? ['--header', `Authorization: ${bearer(o.key)}`] : [])]
     : ['mcp', 'add', '--scope', 'user', NAME, '--', LOCAL.command, ...LOCAL.args]
   const remove = ['mcp', 'remove', NAME, '--scope', 'user']
   const steps = uninstall ? [remove] : replacing ? [remove, add] : [add]
