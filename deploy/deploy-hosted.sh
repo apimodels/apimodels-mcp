@@ -15,7 +15,7 @@ git pull --ff-only
 docker build -t apimodels-mcp-remote:latest .
 docker rm -f apimodels-mcp-remote >/dev/null 2>&1 || true
 docker run -d --name apimodels-mcp-remote --restart unless-stopped \
-  -p 127.0.0.1:8095:8095 --memory 384m \
+  -p 127.0.0.1:8095:8095 --memory 768m \
   --env-file "$ENV_FILE" \
   -e MCP_HOST=0.0.0.0 -e MCP_PUBLIC_URL=https://api.apimodels.app -e MCP_AUTH_SERVER=https://apimodels.app \
   apimodels-mcp-remote:latest serve --port 8095
