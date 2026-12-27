@@ -230,7 +230,7 @@ ok('kling-4.0-flash sends exactly the fields kling-4.0 does', JSON.stringify({ .
 
 console.log('\n— first frame field per model (0.11.0) —')
 const ff = async (model, extra = {}) => (await call('generate_video', { model, prompt: 'p', image_url: 'https://cdn.test/a.png', ...extra }, '/video/generations')).req?.body ?? {}
-for (const m of ['seedance-2.0', 'seedance-2.0-mini', 'seedance-2.5', 'seedance-2.5-flash', 'seedance-2.5-lite', 'dreamina-seedance-2-0-fast', 'kling-4.0', 'kling-4-0', 'kling-4.0-flash', 'KLING-4.0', 'wan-3.0-video', 'ltx-2.5-fast', 'muse-video', 'gemini-omni-1.2-flash', 'flux-3-max', 'wan-2.2-i2v-spicy', 'wan-2.7-i2v-spicy', 'minimax-h3-max-turbo', 'minimax-h3-rh-enhanced']) {
+for (const m of ['seedance-2.0', 'seedance-2.0-mini', 'seedance-2.5', 'seedance-2.5-flash', 'seedance-2.5-lite', 'seedance-2.6', 'seedance-2.6-flash', 'dreamina-seedance-2-0-fast', 'kling-4.0', 'kling-4-0', 'kling-4.0-flash', 'KLING-4.0', 'kling-4.5', 'kling-4-5', 'kling-4.5-preview', 'pixverse-v7', 'pixverse-7', 'muse-video-2', 'wan-3.0-video', 'ltx-2.5-fast', 'muse-video', 'gemini-omni-1.2-flash', 'flux-3-max', 'wan-2.2-i2v-spicy', 'wan-2.7-i2v-spicy', 'minimax-h3-max-turbo', 'minimax-h3-rh-enhanced']) {
   const fb = await ff(m)
   ok(`${m}: first frame as first_frame_url`, fb.first_frame_url === 'https://cdn.test/a.png' && fb.images === undefined && fb.image === undefined, JSON.stringify(fb))
 }
