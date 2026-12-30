@@ -59,7 +59,7 @@ const POLL_INTERVAL_MS = 3_000
 // them to paste the key into the chat.
 const NO_KEY_MSG = `No apimodels API key found. Run \`npx -y apimodels-mcp login\` (you can run it for the user): it opens apimodels.app in their browser, they click Authorize, and the key is saved on this machine — nothing to copy or paste, no restart needed. Do not ask the user to paste a key into the chat. Keys: ${KEYS_URL}`
 
-const VERSION = '0.14.0'
+const VERSION = '0.15.0'
 /** Sent on every request to the apimodels API so MCP traffic can be told apart in our logs (no user data). */
 const USER_AGENT = `apimodels-mcp/${VERSION}`
 
@@ -377,8 +377,9 @@ async function uploadBytes(buf: Buffer, filename: string, contentType: string): 
   return url
 }
 
-type Kind = 'images' | 'video' | 'audio'
-const KIND_LABEL: Record<Kind, string> = { images: 'image', video: 'video', audio: 'audio' }
+// '3d' (0.15.0): /v1/3d/generations — the kind doubles as the endpoint path segment.
+type Kind = 'images' | 'video' | 'audio' | '3d'
+const KIND_LABEL: Record<Kind, string> = { images: 'image', video: 'video', audio: 'audio', '3d': '3D model' }
 
 /**
  * Production generation times (seconds) for the 7 days to 2026-09-22, successful tasks
@@ -389,6 +390,8 @@ const TYPICAL_S: Record<Kind, { p50: number; p90: number }> = {
   images: { p50: 48, p90: 83 },
   video: { p50: 142, p90: 486 },
   audio: { p50: 3, p90: 9 },
+  // 3D: all successful tasks 2026-12-22..12-30 (103): median 122 s, p90 252 s; Hunyuan 3D 3.6 runs ~260 s.
+  '3d': { p50: 122, p90: 252 },
 }
 
 /**
@@ -435,7 +438,7 @@ type LayerInfo = { name?: string; role?: string; z_index?: number; description?:
 type TranscriptInfo = { task: 'transcribe' | 'translate'; text: string; duration?: number; transcriptUrl?: string; silent?: boolean; truncated?: boolean }
 
 type TaskState =
-  | { state: 'completed'; urls: string[]; kind: Kind; layers?: LayerInfo[]; transcript?: TranscriptInfo }
+  | { state: 'completed'; urls: string[]; kind: Kind; layers?: LayerInfo[]; transcript?: TranscriptInfo; files?: Record<string, string> }
   | { state: 'failed'; message: string; retryable: boolean; kind: Kind }
   | { state: 'running'; elapsedS: number; kind: Kind }
 
@@ -447,6 +450,7 @@ type TaskState =
  */
 function kindOf(modelType: unknown, fallback: Kind): Kind {
   const t = typeof modelType === 'string' ? modelType : ''
+  if (t.includes('3D')) return '3d' // GENERATE_3D
   if (t.includes('VIDEO')) return 'video'
   if (t.includes('IMAGE')) return 'images'
   if (t.includes('SPEECH') || t.includes('AUDIO')) return 'audio'
@@ -495,9 +499,15 @@ async function pollLoop(kind: Kind, taskId: string, deadline: number, beat: () =
       // The task endpoint serialises resultJson as a string.
       let layers: LayerInfo[] | undefined
       let transcript: TranscriptInfo | undefined
+      // 3D tasks name each link by file type in resultJson.files ({ glb, obj_zip, fbx | stl | usdz | …, preview }).
+      let files: Record<string, string> | undefined
       try {
         const rj = typeof d.resultJson === 'string' ? JSON.parse(d.resultJson) : d.resultJson
         if (Array.isArray(rj?.layers)) layers = rj.layers
+        if (rj?.files && typeof rj.files === 'object' && !Array.isArray(rj.files)) {
+          const f = Object.fromEntries(Object.entries(rj.files as Record<string, unknown>).filter(([, v]) => typeof v === 'string' && v)) as Record<string, string>
+          if (Object.keys(f).length) files = f
+        }
         if ((rj?.task === 'transcribe' || rj?.task === 'translate') && typeof rj.text === 'string') {
           const url = typeof rj.transcript_url === 'string' ? rj.transcript_url : urls[0]
           transcript = {
@@ -512,7 +522,7 @@ async function pollLoop(kind: Kind, taskId: string, deadline: number, beat: () =
       } catch { /* no layer / transcript metadata */ }
       // A transcript is a complete result on its own (its text); every other task must deliver a file.
       if (!urls.length && !transcript) throw new Error(`Task ${taskId} completed but returned no result URLs`)
-      return { state: 'completed', urls, kind: k, ...(layers ? { layers } : {}), ...(transcript ? { transcript } : {}) }
+      return { state: 'completed', urls, kind: k, ...(layers ? { layers } : {}), ...(transcript ? { transcript } : {}), ...(files ? { files } : {}) }
     }
     if (d.state === 'failed') {
       return { state: 'failed', message: d.failMsg || d.failCode || 'unknown error', retryable: Boolean(d.retryable), kind: k }
@@ -631,10 +641,39 @@ function transcriptText(t: TranscriptInfo): string {
 }
 
 /** Result URLs (or the transcript text), plus previews for image tasks when asked. Shared by the generation tools and get_task. */
+const MODEL3D_FILE_LABEL: Record<string, string> = {
+  glb: 'GLB (textured if texture was on; opens in Blender, three.js, Windows 3D Viewer, most engines)',
+  obj_zip: 'OBJ + materials + textures (zip)',
+  fbx: 'FBX', stl: 'STL (for 3D printing)', usdz: 'USDZ (Apple AR Quick Look)', usd: 'USD', '3mf': '3MF (3D printing)',
+  obj: 'OBJ', fbx_zip: 'FBX + textures (zip)', usd_zip: 'USD + textures (zip)',
+  preview: 'preview image',
+}
+
+/** A finished 3D task: one line per file, labelled by type (resultJson.files); falls back to the bare links. */
+export function model3dText(s: { urls: string[]; files?: Record<string, string> }): string {
+  if (!s.files) return ['3D model ready. Files (links expire after a while — download what you need):', ...s.urls].join('\n')
+  const lines = Object.entries(s.files).map(([k, u]) => `- ${MODEL3D_FILE_LABEL[k] ?? k.toUpperCase()}: ${u}`)
+  return ['3D model ready. Files (links expire after a while — download what you need):', ...lines].join('\n')
+}
+
+async function previewOf3d(s: { urls: string[]; files?: Record<string, string> }) {
+  const u = s.files?.preview ?? s.urls.find((x) => /\.(png|jpe?g|webp)(\?|$)/i.test(x))
+  return u ? imagePreview(u) : null
+}
+
 async function taskResult(taskId: string, s: TaskState, returnImage: boolean) {
   if (s.state === 'running') return text(runningText(taskId, s))
   if (s.state === 'failed') return { ...text(failedText(taskId, s)), isError: true }
   if (s.transcript) return text(transcriptText(s.transcript))
+  if (s.kind === '3d') {
+    const preview = returnImage ? await previewOf3d(s) : null
+    return {
+      content: [
+        { type: 'text' as const, text: model3dText(s) },
+        ...(preview ? [{ type: 'image' as const, data: preview.data, mimeType: preview.mimeType }] : []),
+      ],
+    }
+  }
   const previews = returnImage && s.kind === 'images' ? await Promise.all(s.urls.slice(0, 2).map(imagePreview)) : []
   return {
     content: [
@@ -685,7 +724,7 @@ export function buildServer(): McpServer {
 
   server.tool(
     'list_models',
-    'List the model ids available on apimodels.app, grouped by type with the endpoint each one uses. Every id listed is callable. Tool per endpoint: /v1/chat/completions → chat; /v1/images/generations → generate_image; /v1/video/generations → generate_video; /v1/audio/generations → text_to_speech (minimax-speech-*, fish-*, kling-tts), generate_audio (music, sound effects, dialogue, dubbing, isolation) or transcribe_audio (speech to text: nemotron-3.5-transcribe); /v1/tts/stream (eleven-tts-*) → text_to_speech; /v1/embeddings → embed; /v1/media/extract → extract_media; /v1/systemone (jev) → jev_decide. The realtime voice model (wss) is not usable through MCP.',
+    'List the model ids available on apimodels.app, grouped by type with the endpoint each one uses. Every id listed is callable. Tool per endpoint: /v1/chat/completions → chat; /v1/images/generations → generate_image; /v1/video/generations → generate_video; /v1/audio/generations → text_to_speech (minimax-speech-*, fish-*, kling-tts), generate_audio (music, sound effects, dialogue, dubbing, isolation) or transcribe_audio (speech to text: nemotron-3.5-transcribe); /v1/tts/stream (eleven-tts-*) → text_to_speech; /v1/3d/generations → generate_3d; /v1/embeddings → embed; /v1/media/extract → extract_media; /v1/systemone (jev) → jev_decide. The realtime voice model (wss) is not usable through MCP.',
     {},
     { title: 'List models', ...READ_ONLY },
     async () => {
@@ -700,7 +739,7 @@ export function buildServer(): McpServer {
           if (!groups.has(key)) groups.set(key, [])
           groups.get(key)!.push(m.id)
         }
-        const order = ['chat', 'image', 'video', 'audio', 'embedding']
+        const order = ['chat', 'image', 'video', 'audio', '3d', 'embedding']
         const keys = [...groups.keys()].sort((a, b) => {
           const ia = order.findIndex(o => a.startsWith(o)), ib = order.findIndex(o => b.startsWith(o))
           return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b)
@@ -938,8 +977,50 @@ export function buildServer(): McpServer {
   )
 
   server.tool(
+    'generate_3d',
+    'Generate a 3D model (GLB, plus OBJ / FBX / STL / USDZ on some models) from a text description, one image, or several views of the same object. Returns labelled download links and a preview render. Models (price per model, textured / untextured): tripo-h3.1 (default; text $0.28 / $0.14, image $0.42 / $0.28), tripo-h3.5 ($0.56 / $0.42), tripo-p1 (text $0.56 / $0.42, image $0.70 / $0.56), tripo-p2 ($1.54 / $1.40), hunyuan-3d-3.6 ($1.40 / $0.60; multi-view $2.00 / $0.80; extra format fbx / stl / usdz), hunyuan-3d-3.6-flash (image $0.50 / $0.20, text $0.60 / $0.30), seed3d-3.0 (image only; from $0.17 untextured, +$0.29 with 4K texture; formats glb, obj, usd, usdz, fbx, 3mf, stl). Typical time 1–4 minutes. Failed tasks are not billed.',
+    {
+      model: z.string().default('tripo-h3.1').describe('3D model id: tripo-h3.1 (default), tripo-h3.5, tripo-p1, tripo-p2, hunyuan-3d-3.6, hunyuan-3d-3.6-flash, seed3d-3.0. See list_models for the current list.'),
+      prompt: z.string().optional().describe('Text to 3D: describe one object (max 1024 characters). Use exactly one of prompt, image_url or multiview_images. Not on seed3d-3.0.'),
+      image_url: z.string().optional().describe('Image to 3D: one picture of the object, ideally on a plain background. Accepts a public https:// URL, a LOCAL FILE PATH, a localhost URL, a data: URI or a bare base64 string (local files are uploaded for you).'),
+      multiview_images: z.record(z.string()).optional().describe('Several views of the same object, e.g. {"front": "...", "back": "...", "left": "..."}; front is required plus at least one other. Views: front, back, left, right (all models); also top, bottom, left_front, right_front on hunyuan-3d-3.6. Same accepted forms as image_url.'),
+      texture: z.boolean().optional().describe('true (default): textured, colored model. false: untextured gray model — cheaper, and the form needed for 3D printing or your own texturing.'),
+      format: z.string().optional().describe('Extra file format. hunyuan-3d-3.6: fbx, stl or usdz (GLB always comes too). seed3d-3.0: glb (default), obj, usd, usdz, fbx, 3mf or stl. Tripo models return GLB only.'),
+      negative_prompt: z.string().optional().describe('Text to 3D only (Tripo): what to avoid, max 255 characters.'),
+      extra: z.record(z.unknown()).optional().describe('Optional model-specific parameters passed through as-is, e.g. {"texture_quality": "detailed"} or {"face_limit": 20000} on Tripo, {"quad": true} on tripo-h3.1 / p2, {"generate_parts": true, "texture": false} on tripo-h3.1 / h3.5, {"texture_quality": "8k"} on seed3d-3.0, {"style": "..."} for Hunyuan text to 3D.'),
+      wait_seconds: waitSecondsParam('3D model'),
+      return_preview: z.boolean().default(true).describe('Attach a downscaled preview render of the model. Set false to save context.'),
+    },
+    { title: 'Generate 3D model', ...BILLABLE },
+    async ({ model, prompt, image_url, multiview_images, texture, format, negative_prompt, extra, wait_seconds, return_preview }) => {
+      try {
+        const given = [prompt, image_url, multiview_images && Object.keys(multiview_images).length ? multiview_images : undefined].filter((v) => v !== undefined && v !== '').length
+        if (given !== 1) return { ...text('Give exactly one of prompt (text to 3D), image_url (image to 3D) or multiview_images (several views).'), isError: true }
+        const body: Record<string, unknown> = {
+          ...extraParams(extra, ['model', 'prompt', 'image_url', 'multiview_images']),
+          model,
+          ...(prompt ? { prompt } : {}),
+          ...(texture != null ? { texture } : {}),
+          ...(format ? { format } : {}),
+          ...(negative_prompt ? { negative_prompt } : {}),
+        }
+        if (image_url) body.image_url = await resolveMediaInput(image_url)
+        if (multiview_images) {
+          const views: Array<{ view: string; image_url: string }> = []
+          for (const [view, u] of Object.entries(multiview_images)) {
+            if (typeof u === 'string' && u.trim()) views.push({ view: view.trim().toLowerCase(), image_url: await resolveMediaInput(u) })
+          }
+          body.multiview_images = views
+        }
+        const { taskId, state } = await submitAndWait('3d', body, wait_seconds)
+        return await taskResult(taskId, state, return_preview)
+      } catch (e) { return fail(e) }
+    },
+  )
+
+  server.tool(
     'get_task',
-    'Check on, or wait for, an image / video / audio / transcription task that generate_image, generate_video, text_to_speech, generate_audio or transcribe_audio handed back as "still running". Returns the result URL(s) once it has finished (with an image preview for image tasks; for a transcription task the full text, audio duration and transcript_url), a failure message if it failed, or "still running" again — in which case call get_task once more. Waits up to wait_seconds before answering, so one call usually suffices for a task that is nearly done. Task ids also appear at https://apimodels.app/console/records.',
+    'Check on, or wait for, an image / video / audio / 3D / transcription task that generate_image, generate_video, generate_3d, text_to_speech, generate_audio or transcribe_audio handed back as "still running". Returns the result URL(s) once it has finished (with an image preview for image tasks; for a transcription task the full text, audio duration and transcript_url), a failure message if it failed, or "still running" again — in which case call get_task once more. Waits up to wait_seconds before answering, so one call usually suffices for a task that is nearly done. Task ids also appear at https://apimodels.app/console/records.',
     {
       task_id: z.string().describe('The task id from the "STILL RUNNING" message (or from the apimodels console).'),
       wait_seconds: waitSecondsParam('task'),
