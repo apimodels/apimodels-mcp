@@ -32,10 +32,10 @@ export const PROFILE_INFO: Record<Profile, { serverName: string; resourceName: s
   design: { serverName: 'apimodels-design', resourceName: 'Design Assets (apimodels)' },
 }
 
-type Kind = 'images' | 'video' | 'audio'
+type Kind = 'images' | 'video' | 'audio' | '3d' // must match index.ts (3d since 0.15.0; these profiles never submit it)
 type Transcript = { task: 'transcribe' | 'translate'; text: string; duration?: number; transcriptUrl?: string; silent?: boolean; truncated?: boolean }
 type TaskState =
-  | { state: 'completed'; urls: string[]; kind: Kind; transcript?: Transcript }
+  | { state: 'completed'; urls: string[]; kind: Kind; transcript?: Transcript; files?: Record<string, string> }
   | { state: 'failed'; message: string; retryable: boolean; kind: Kind }
   | { state: 'running'; elapsedS: number; kind: Kind }
 

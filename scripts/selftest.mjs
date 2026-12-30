@@ -42,9 +42,15 @@ globalThis.fetch = async (input, init = {}) => {
   calls.push({ url, method, body, files, headers: { ...(init.headers || {}) } })
   const path = url.replace('https://api.test/v1', '')
   if (method === 'POST' && path === '/images/generations' && syncImageAnswer) return jsonRes({ created: 1, data: [{ url: 'https://r2.test/images/sync.gif' }] })
+  if (method === 'POST' && path === '/3d/generations') return jsonRes({ code: 200, data: { taskId: 'task_3d' } })
   if (method === 'POST' && /^\/(images|video|audio)\/generations$/.test(path)) return jsonRes({ code: 200, data: { taskId: 'task_1' } })
   if (method === 'GET' && /\/generations\?task_id=/.test(path)) {
     const kind = path.split('/')[1]
+    if (path.includes('task_id=task_3d')) {
+      // The API looks a task up by id on any /…/generations path (get_task polls /video/…). Shape of a finished 3D task (resultJson.files by type; preview is an image link).
+      const files = { glb: 'https://r2.test/3d/model.glb', obj_zip: 'https://r2.test/3d/model_obj.zip', preview: 'https://r2.test/3d/preview.webp' }
+      return jsonRes({ code: 200, data: { state: 'completed', modelType: 'GENERATE_3D', resultUrls: Object.values(files), resultJson: JSON.stringify({ files }) } })
+    }
     if (transcriptResult) {
       const url = 'https://r2.test/transcripts/task_1.json'
       return jsonRes({ code: 200, data: { state: 'completed', modelType: 'SPEECH_TO_TEXT', resultUrls: [url], resultJson: JSON.stringify({ ...transcriptResult, resultUrls: [url], transcript_url: url }) } })
@@ -101,8 +107,8 @@ async function call(name, args, apiPath) {
 
 console.log('\n— tool list —')
 const tools = (await client.listTools()).tools.map((t) => t.name).sort()
-const expected = ['analyze_video', 'chat', 'clone_voice', 'delete_asset', 'delete_creator_asset', 'delete_voice', 'embed', 'extract_media', 'generate_audio', 'generate_image', 'generate_video', 'get_asset', 'get_balance', 'get_task', 'jev_decide', 'list_assets', 'list_creator_assets', 'list_models', 'list_voices', 'review_image', 'save_creator_asset', 'text_to_speech', 'transcribe_audio', 'upload_asset', 'write_lyrics']
-ok(`25 local tools (get_upload_url is hosted-only)`, JSON.stringify(tools) === JSON.stringify(expected), JSON.stringify(tools))
+const expected = ['analyze_video', 'chat', 'clone_voice', 'delete_asset', 'delete_creator_asset', 'delete_voice', 'embed', 'extract_media', 'generate_3d', 'generate_audio', 'generate_image', 'generate_video', 'get_asset', 'get_balance', 'get_task', 'jev_decide', 'list_assets', 'list_creator_assets', 'list_models', 'list_voices', 'review_image', 'save_creator_asset', 'text_to_speech', 'transcribe_audio', 'upload_asset', 'write_lyrics']
+ok(`26 local tools (get_upload_url is hosted-only)`, JSON.stringify(tools) === JSON.stringify(expected), JSON.stringify(tools))
 const annotations = Object.fromEntries((await client.listTools()).tools.map((t) => [t.name, t.annotations || {}]))
 ok('read-only: list_voices, list_assets, list_creator_assets, get_asset (no approval prompt in Codex)', ['list_voices', 'list_assets', 'list_creator_assets', 'get_asset'].every((n) => annotations[n].readOnlyHint === true))
 ok('delete_asset / delete_creator_asset / delete_voice are marked destructive', ['delete_asset', 'delete_creator_asset', 'delete_voice'].every((n) => annotations[n].destructiveHint === true && annotations[n].readOnlyHint === false))
@@ -155,6 +161,26 @@ r = await call('generate_video', { model: 'kling-lip-sync-video', audio_url: 'ht
 ok('kling-lip-sync-video: audio also as camelCase audioUrl; extra sessionId / faceId pass through', r.req?.body.audioUrl === 'https://cdn.test/a.mp3' && r.req?.body.sessionId === 's' && r.req?.body.faceId === 'f', JSON.stringify(r.req?.body))
 r = await call('generate_video', { model: 'digital-human', video_url: localMp4, audio_url: 'https://cdn.test/a.mp3' }, '/video/generations')
 ok('digital-human: video_url (local mp4 uploaded) + audio_url, no prompt needed', r.req?.body.video_url === 'https://r2.test/uploads/clip.mp4' && r.req?.body.audio_url === 'https://cdn.test/a.mp3' && !r.isError, JSON.stringify(r.req?.body))
+
+console.log('\n— generate_3d —')
+r = await call('generate_3d', { prompt: 'a red ceramic teapot', return_preview: false }, '/3d/generations')
+b = r.req?.body ?? {}
+ok('text to 3D: default model tripo-h3.1, prompt sent, POST /3d/generations', b.model === 'tripo-h3.1' && b.prompt === 'a red ceramic teapot' && !b.image_url, JSON.stringify(b))
+ok('result lists files by type (GLB / OBJ zip / preview)', /GLB[^\n]*r2\.test\/3d\/model\.glb/.test(r.text) && /OBJ[^\n]*model_obj\.zip/.test(r.text) && /preview image: https:\/\/r2\.test\/3d\/preview\.webp/.test(r.text), r.text)
+ok('polls the 3D endpoint', r.calls.some((c) => c.method === 'GET' && c.url.includes('/3d/generations?task_id=task_3d')), JSON.stringify(r.calls.map((c) => c.url)))
+r = await call('generate_3d', { model: 'hunyuan-3d-3.6', image_url: localPng, texture: false, format: 'stl', return_preview: false }, '/3d/generations')
+b = r.req?.body ?? {}
+ok('image to 3D: local image uploaded, texture false and format passed', b.image_url === 'https://r2.test/uploads/face.png' && b.texture === false && b.format === 'stl' && b.model === 'hunyuan-3d-3.6' && !b.prompt, JSON.stringify(b))
+r = await call('generate_3d', { model: 'tripo-h3.5', multiview_images: { Front: 'https://cdn.test/f.png', back: localPng }, extra: { face_limit: 20000, model: 'hijack' }, return_preview: false }, '/3d/generations')
+b = r.req?.body ?? {}
+ok('multi-view: [{ view, image_url }] with views lower-cased and local files uploaded', JSON.stringify(b.multiview_images) === JSON.stringify([{ view: 'front', image_url: 'https://cdn.test/f.png' }, { view: 'back', image_url: 'https://r2.test/uploads/face.png' }]), JSON.stringify(b))
+ok('extra passes through but cannot override model', b.face_limit === 20000 && b.model === 'tripo-h3.5', JSON.stringify(b))
+r = await call('generate_3d', { prompt: 'x', image_url: 'https://cdn.test/a.png' })
+ok('prompt + image together refused before any API call', r.isError && r.calls.length === 0, r.text)
+r = await call('generate_3d', {})
+ok('no input refused before any API call', r.isError && r.calls.length === 0, r.text)
+r = await call('get_task', { task_id: 'task_3d', return_image: false })
+ok('get_task on a 3D task: GENERATE_3D recognised, files labelled', /3D model ready/.test(r.text) && /GLB/.test(r.text), r.text)
 
 console.log('\n— text_to_speech —')
 r = await call('text_to_speech', { text: 'hi' }, '/audio/generations')
