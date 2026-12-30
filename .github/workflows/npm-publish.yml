@@ -1,0 +1,46 @@
+name: Publish to npm
+
+# npm trusted publishing (OIDC): no npm token is stored anywhere. npmjs.com → apimodels-mcp → Settings →
+# Trusted publishing → GitHub Actions: user/org `apimodels`, repository `apimodels-mcp`,
+# workflow filename `npm-publish.yml`, no environment, allowed actions include `npm publish`.
+# Runs on a pushed version tag (vX.Y.Z, must equal package.json) or by hand from master.
+# A version that is already on npm is skipped, so a re-run never fails on "cannot publish over".
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  id-token: write # required for OIDC
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest # trusted publishing works only on GitHub-hosted runners
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4 # version from package.json "packageManager"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+      - name: npm CLI new enough for trusted publishing (>= 11.5.1)
+        run: npm install -g npm@latest && npm --version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: pnpm test
+      - name: Version check
+        id: check
+        run: |
+          V=$(node -p "require('./package.json').version")
+          echo "package.json version: $V"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "v$V" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $V"; exit 1
+          fi
+          if npm view "apimodels-mcp@$V" version >/dev/null 2>&1; then
+            echo "apimodels-mcp@$V is already on npm, nothing to publish"; echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish (provenance is added automatically)
+        if: steps.check.outputs.skip != '1'
+        run: npm publish --access public
