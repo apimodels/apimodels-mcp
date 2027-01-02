@@ -37,7 +37,15 @@ import { homedir } from 'node:os'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { makeUploadToken, UPLOAD_TTL_MS } from './upload-token.js'
 import { resolveKey, runCli, silentBrowserLogin, CLI_COMMANDS, KEYS_URL } from './credentials.js'
-import { buildProfileServer, balanceText, type Profile, type ProfileHelpers } from './profiles.js'
+import {
+  buildProfileServer,
+  balanceText,
+  MCP_LOW_BALANCE_URL,
+  isInsufficientCredits,
+  formatInsufficientCredits,
+  type Profile,
+  type ProfileHelpers,
+} from './profiles.js'
 import { analyzeVideo, VIDEO_MODELS } from './video-understanding.js'
 
 const BASE_URL = (process.env.APIMODELS_BASE_URL || 'https://api.apimodels.app/v1').replace(/\/$/, '')
@@ -600,7 +608,11 @@ const REVIEW_SYSTEM = [
 ].join('\n')
 
 const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] })
-const fail = (e: unknown) => ({ content: [{ type: 'text' as const, text: `Error: ${e instanceof Error ? e.message : String(e)}` }], isError: true })
+const fail = (e: unknown) => {
+  const msg = e instanceof Error ? e.message : String(e)
+  const out = isInsufficientCredits(msg) ? formatInsufficientCredits(msg) : `Error: ${msg}`
+  return { content: [{ type: 'text' as const, text: out }], isError: true }
+}
 
 /** Layer-split result: one line per image with the layer name and its box in the original (pixels), then the URL. */
 function layerText(urls: string[], layers: LayerInfo[]): string {
@@ -717,7 +729,7 @@ export function buildServer(): McpServer {
     async () => {
       try {
         const j = await apiFetch('/balance')
-        return text(balanceText(j?.data ?? j, 'https://apimodels.app/console/credits'))
+        return text(balanceText(j?.data ?? j, MCP_LOW_BALANCE_URL))
       } catch (e) { return fail(e) }
     },
   )

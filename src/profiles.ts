@@ -62,17 +62,26 @@ const LANGS = [
 
 const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] })
 
+/** Direct top-up URL shown whenever an MCP tool hits HTTP 402 / insufficient balance. */
+export const MCP_LOW_BALANCE_URL = 'https://apimodels.app/console/credits?utm_source=mcp&utm_medium=low_balance'
+
 /** Credits page, tagged with the connector so top-ups that start here can be told apart in analytics. */
 const topUpUrl = (profile?: Profile) =>
-  `https://apimodels.app/console/credits?utm_source=mcp_connector&utm_medium=mcp&utm_campaign=${profile ?? 'mcp'}`
+  profile ? `${MCP_LOW_BALANCE_URL}&utm_campaign=${profile}` : MCP_LOW_BALANCE_URL
 
 /** The API answers HTTP 402 (msg "Insufficient credits") when the balance cannot cover a request. */
-const isInsufficient = (msg: string) => /HTTP 402|insufficient (credits|balance)/i.test(msg)
+export const isInsufficientCredits = (msg: string) => /HTTP 402|insufficient (credits|balance)/i.test(msg)
+
+/** Actionable insufficient-balance message returned to Claude/Cursor/MCP clients with a direct clickable top-up URL. */
+export function formatInsufficientCredits(msg: string, profile?: Profile): string {
+  const url = topUpUrl(profile)
+  return `INSUFFICIENT BALANCE — your apimodels.app account does not have enough prepaid balance for this request. Nothing was run and nothing was charged.\nTop up pay-as-you-go from $5 (no monthly subscription, credits never expire): ${url}\nYour balance is ready immediately after payment.\nDetails: ${msg}`
+}
 
 const fail = (e: unknown, profile?: Profile) => {
   const msg = e instanceof Error ? e.message : String(e)
-  const out = isInsufficient(msg)
-    ? `INSUFFICIENT BALANCE — the signed-in apimodels.app account does not have enough prepaid balance for this request. Nothing was run and nothing was charged. Top up at ${topUpUrl(profile)}; the balance can be used as soon as the payment goes through.`
+  const out = isInsufficientCredits(msg)
+    ? formatInsufficientCredits(msg, profile)
     : `Error: ${msg}`
   return { content: [{ type: 'text' as const, text: out }], isError: true }
 }

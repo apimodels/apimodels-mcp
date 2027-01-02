@@ -24,6 +24,7 @@ const ok = (name, cond, detail = '') => { console.log(`  ${cond ? 'ok  ' : 'FAIL
 const calls = []
 let assetGroups = []
 let syncImageAnswer = false // simulate an API without the async flag: WxH size → OpenAI synchronous answer
+let forceInsufficient402 = false // simulate HTTP 402 insufficient credits from API
 // What GET /audio/generations?task_id=… answers for a speech-to-text task (shape verified in production, 2026-11-15).
 let transcriptResult = null
 const jsonRes = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -41,6 +42,7 @@ globalThis.fetch = async (input, init = {}) => {
   }
   calls.push({ url, method, body, files, headers: { ...(init.headers || {}) } })
   const path = url.replace('https://api.test/v1', '')
+  if (forceInsufficient402 && method === 'POST') return jsonRes({ code: 402, msg: 'Insufficient credits: this request needs $0.2500 but only $0.0500 is available.' }, 402)
   if (method === 'POST' && path === '/images/generations' && syncImageAnswer) return jsonRes({ created: 1, data: [{ url: 'https://r2.test/images/sync.gif' }] })
   if (method === 'POST' && path === '/3d/generations') return jsonRes({ code: 200, data: { taskId: 'task_3d' } })
   if (method === 'POST' && /^\/(images|video|audio)\/generations$/.test(path)) return jsonRes({ code: 200, data: { taskId: 'task_1' } })
@@ -386,6 +388,17 @@ const expectedPrompts = ['ecommerce_product_video', 'faceless_shorts_producer', 
 ok('5 built-in creator workflow prompts registered', JSON.stringify(promptList) === JSON.stringify(expectedPrompts), JSON.stringify(promptList))
 const dramaPrompt = await client.getPrompt({ name: 'story_drama_director_45s', arguments: { story_beat: 'rainy rooftop reunion', characters: 'LinWan', duration_seconds: '30' } })
 ok('story_drama_director_45s renders prompt with HappyWan & Creator Kit instructions', /list_creator_assets/.test(dramaPrompt.messages?.[0]?.content?.text || '') && /happywan/.test(dramaPrompt.messages?.[0]?.content?.text || ''), JSON.stringify(dramaPrompt))
+
+console.log('\n— insufficient balance (HTTP 402) —')
+forceInsufficient402 = true
+r = await call('generate_image', { model: 'seedream-5.5', prompt: 'neon skyline' }, '/images/generations')
+forceInsufficient402 = false
+ok('402 returns isError with clickable low-balance top-up URL and $5 pay-as-you-go copy',
+  r.isError
+    && r.text.includes('https://apimodels.app/console/credits?utm_source=mcp&utm_medium=low_balance')
+    && /pay-as-you-go from \$5/i.test(r.text)
+    && /no monthly subscription/i.test(r.text),
+  r.text)
 
 console.log(bad ? `\n${bad} FAILED` : '\nall passed')
 process.exit(bad ? 1 : 0)
